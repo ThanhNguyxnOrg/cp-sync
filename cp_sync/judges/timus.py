@@ -1,6 +1,8 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
+from bs4 import BeautifulSoup
+
 from ..model import Submission, normalize_verdict, number
 from .experimental import ExperimentalWebAdapter, Unavailable
 
@@ -84,12 +86,25 @@ class Timus(ExperimentalWebAdapter):
 
     def public_source(self, submission):
         self.http.request("GET", submission.url)
-        code = self.download(submission.url, method="POST", data={
+        response = self.http.request("POST", submission.url, headers=self.headers, data={
             "Action": "getsubmit", "JudgeID": self.judge_id, "Password": self.password,
         })
-        if code is None:
-            self.warn_once("source-auth", "Timus did not return raw source; check the JUDGE_ID and password")
-        return code
+        mime = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if mime in ("text/plain", "application/octet-stream") and "\x00" not in response.text:
+            if response.text.strip():
+                return response.text
+        if mime == "text/html":
+            page = BeautifulSoup(response.text, "html.parser")
+            form = page.select_one('form[name="GetSubmit" i]:has(input[name="JudgeID"]):has(input[name="Password"])')
+            if form:
+                message = form.parent.get_text(" ", strip=True)
+                if re.search(r"\b(?:invalid|incorrect|wrong)\s+(?:judge[_ ]id|password)\b", message, re.I):
+                    self.warn_once("source-credentials", "Timus rejected the Judge ID or password for source access")
+                else:
+                    self.warn_once("source-login", "Timus returned the authentication form after source login")
+                return None
+        self.warn_once("source-format", "Timus returned an unexpected response format instead of raw source")
+        return None
 
     def statement(self, submission):
         return self.read_statement(submission.problem_url, "#problem_text", metadata={

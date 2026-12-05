@@ -202,6 +202,41 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertIn("must match the configured author ID", warnings.getvalue())
         self.assertNotIn("8AB", warnings.getvalue())
 
+    def test_timus_distinguishes_authentication_from_unexpected_source_responses(self):
+        base = "https://acm.timus.ru"
+        source = base + "/getsubmit.aspx/98.cpp"
+        form = """<td><form name="GetSubmit" method="POST" action="">
+            Enter your JUDGE_ID and password.
+            <input type="hidden" name="Action" value="getsubmit">
+            <input name="JudgeID" value="7AB"><input type="password" name="Password">
+            {message}</form></td>"""
+        cases = (
+            (form.format(message="Invalid JUDGE_ID"), "text/html; charset=utf-8",
+             "rejected the Judge ID or password"),
+            (form.format(message="Wrong password"), "text/html; charset=utf-8",
+             "rejected the Judge ID or password"),
+            (form.format(message=""), "text/html; charset=utf-8",
+             "returned the authentication form after source login"),
+            ("<html><pre>unrecognized source response</pre></html>", "text/html; charset=utf-8",
+             "unexpected response format"),
+            ("not\x00source", "application/octet-stream", "unexpected response format"),
+        )
+        for body, mime, warning in cases:
+            with self.subTest(warning=warning), redirect_stdout(io.StringIO()) as log:
+                adapter = self.adapter("timus", [
+                    (source, response(form.format(message=""), "text/html")),
+                    (request(source, method="POST", data={
+                        "Action": "getsubmit", "JudgeID": "7AB", "Password": "fixture",
+                    }), response(body, mime)),
+                ], handle="7")
+                adapter.judge_id = "7AB"
+                adapter.password = "fixture"
+                self.assertIsNone(adapter.source(SimpleNamespace(url=source)))
+                self.assertIn(warning, log.getvalue())
+                self.assertNotIn("7AB", log.getvalue())
+                self.assertNotIn("fixture", log.getvalue())
+                self.assertFalse(adapter.http.responses)
+
     def test_spoj_session_status_pagination_and_download_fallback(self):
         base = "https://www.spoj.com"
         login = base + "/login/"
