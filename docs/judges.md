@@ -86,6 +86,8 @@ The [observed community REST endpoints](https://github.com/muhammadali382/hacker
 
 A mismatched submission detail is skipped and retried on the next run without stopping other submissions. History logs report page requests, already-archived IDs skipped, and metadata detail requests. History is still scanned for gaps: an older archived ID does not prove the rest of the feed is already backed up.
 
+Detail requests are paced. HTTP 429 and 5xx responses use bounded retries, honoring `Retry-After` when provided or backing off with jitter. If a detail still fails, that submission can retry on the next run. Two consecutive detail requests ending in HTTP 429, or a server-requested wait longer than two minutes, pause further detail requests for the current run without discarding source already fetched.
+
 ### DMOJ and VNOJ (VNOJ experimental)
 
 1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/). Open your profile and use the username in the link (not the display name) for `DMOJ_HANDLE` or `VNOJ_HANDLE`.
