@@ -98,6 +98,8 @@ The [DMOJ server implementation](https://github.com/DMOJ/online-judge) exposes `
 
 VNOJ returned HTTP 403 and `CF-Mitigated: challenge` for both its API and home page in development. This confirms a Cloudflare challenge, but does not identify the trigger or prove that every GitHub runner IP is blocked. If VNOJ's inventory is challenged, forbidden or still rate limited after retries, the action warns and skips that judge for the run without checkpointing partial history. A challenge on source downloads instead pauses those downloads. Subsequent runs can retry normally; the action does not attempt to bypass challenges.
 
+For scheduled VNOJ sync, a [self-hosted runner is recommended](#optional-self-hosted-runner-for-spoj-and-vnoj).
+
 ### CSES (experimental)
 
 1. Sign in at [CSES](https://cses.fi/) and open the [Problem Set](https://cses.fi/problemset/). Follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials) for `cses.fi` and save the header value as `CSES_COOKIE`.
@@ -136,6 +138,8 @@ Open or download the source of one of your accepted submissions. In DevTools →
 
 The adapter reads your status history, downloads accessible sources, and defaults to one best accepted solution per problem with a Markdown statement. Set the judge's `timezone` to the IANA zone used by SPOJ's displayed status times if they are not UTC. See the [community status-page downloader](https://github.com/dipta007/spoj-code-downloader) and [source-download route](https://github.com/sanchitnarula/SPOJ-Solution-Downloader). A browser verification challenge is not bypassed.
 
+For scheduled SPOJ sync, a [self-hosted runner is recommended](#optional-self-hosted-runner-for-spoj-and-vnoj).
+
 ### CodeChef (experimental)
 
 Sign in at [CodeChef](https://www.codechef.com/) and put the username from `/users/<username>` in `CODECHEF_HANDLE`. Open one of your accepted submissions and follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials) for `www.codechef.com`; save the full value as `CODECHEF_COOKIE`. There is no fixed cookie name or separate password, API key, or CSRF token input. The adapter uses account-scoped profile status links when present, or the profile's paginated Recent Activity feed otherwise, and requests `viewplaintext` for the submission IDs. It uses the problem page's JSON endpoint for titles and Markdown statements. Recent Activity can expose only part of an account's history; the adapter never infers dates from solved summaries. Refresh the session if the site denies access.
@@ -143,6 +147,46 @@ Sign in at [CodeChef](https://www.codechef.com/) and put the username from `/use
 For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. Problem statements are best effort: access controls or markup changes on these sites can prevent copying them.
 
 The `verdicts` filter applies only to completed submissions exposed by the judge's history and source routes. In particular, CodeChef covers only results exposed by its profile or Recent Activity, CSES only results linked by its task pages, and public judges may hide the source of failed attempts.
+
+## Optional self-hosted runner for SPOJ and VNOJ
+
+GitHub-hosted runners can receive a Cloudflare challenge (HTTP 403) for SPOJ or VNOJ. If history is blocked, the action warns and skips that judge without archiving partial history. A self-hosted runner is an opt-in deployment option, not a guarantee of access.
+
+1. In your archive repository, go to **Settings → Actions → Runners → New self-hosted runner**. Follow GitHub's setup instructions on a dedicated Linux or macOS machine or VM. Add the custom label `cp-sync` and confirm the runner is online before enabling it. Use only credentials the judge permits for automation; do not copy Cloudflare clearance cookies to the runner.
+2. In the existing daily workflow, keep only `schedule` and `workflow_dispatch` triggers. Keep workflow-level concurrency with `cancel-in-progress: false` so runs targeting the same branch do not write concurrently, plus `permissions: contents: write` for archive commits. Add a boolean `dry_run` manual input defaulting to `true` if you do not already have one. On any existing hosted SPOJ or VNOJ step, add `vars.CP_SYNC_SELF_HOSTED != 'true'` to its existing condition so the jobs do not process the same judge twice.
+3. Add the following job under `jobs:`, alongside the existing hosted `archive` job. Set up the two config files at the archive root, each with only its corresponding judge (for example, `judges: {spoj: {mode: best}}` in `cp-sync-spoj.yml`). Omit a judge's step and config if you do not use it. `needs: archive` makes the new job check out the branch only after the hosted job finishes successfully.
+
+```yaml
+  archive-self-hosted:
+    if: ${{ vars.CP_SYNC_SELF_HOSTED == 'true' }}
+    needs: archive
+    runs-on: [self-hosted, cp-sync]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - name: Archive SPOJ submissions
+        if: ${{ vars.SPOJ_HANDLE != '' }}
+        uses: ThanhNguyxnOrg/cp-sync@v1
+        with:
+          config: cp-sync-spoj.yml
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          spoj-handle: ${{ vars.SPOJ_HANDLE }}
+          spoj-cookie: ${{ secrets.SPOJ_COOKIE }}
+      - name: Archive VNOJ submissions
+        if: ${{ vars.VNOJ_HANDLE != '' }}
+        uses: ThanhNguyxnOrg/cp-sync@v1
+        with:
+          config: cp-sync-vnoj.yml
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          vnoj-handle: ${{ vars.VNOJ_HANDLE }}
+          vnoj-cookie: ${{ secrets.VNOJ_COOKIE }}
+```
+
+4. Add the repository Actions variable `CP_SYNC_SELF_HOSTED=true` and dispatch the daily workflow with `dry_run: true`. Look for a `Would archive platforms/<judge>/...` line for a known submission. Unset the variable or set it to `false` if the runner is offline. If the runner still receives a challenge or HTTP 403, stop automated sync for that judge and archive your submissions manually through the official site.
+
+**Public repositories:** Do not run untrusted workflows or pull requests on a self-hosted runner. A schedule/dispatch-only workflow avoids fork PR triggers, but anyone who can modify workflows or their dependencies can still put the machine at risk. Use an isolated runner with least privilege and no personal browser profile, files, or credentials on the machine.
 
 ## Verify a first run
 
