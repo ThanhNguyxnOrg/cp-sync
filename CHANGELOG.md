@@ -88,3 +88,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - chore: avoid overlapping the SPOJ adapter patch ([50a4561](https://github.com/ThanhNguyxnOrg/cp-sync/commit/50a45615c1265bc97965da039181ce2cb4a36ae1))
 
+## [1.4.0] - 2026-12-05
+
+### Features
+
+- prepare archive sync for live testing ([3b5f238](https://github.com/ThanhNguyxnOrg/cp-sync/commit/3b5f2382e01eb3e811bd2c267eb1a9a59fd88acd))
+
