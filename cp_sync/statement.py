@@ -19,6 +19,11 @@ class StatementConverter(MarkdownConverter):
         tex = el.get_text()
         return f"\n\n$$\n{tex}\n$$\n\n" if el.has_attr("display") else f"${tex}$"
 
+    def convert_cpsyncexample(self, el, text, parent_tags):
+        sample = el.get_text()
+        fence = "`" * max(3, max(map(len, re.findall(r"`+", sample)), default=0) + 1)
+        return f"\n\n{fence}\n{sample}\n{fence}\n\n"
+
 
 def math_text(node):
     return (node.get("data-tex") or node.get("alttext") or node.get("alt") or node.get("aria-label")
@@ -65,12 +70,10 @@ def statement_markdown(content, url="", *, inline_math=None):
                             ".MJX_Assistive_MathML, mjx-assistive-mml"):
         if node.parent is not None:
             node.decompose()
-    for index in soup.select("code sup, code sub, pre sup, pre sub"):
-        marker = "^" if index.name == "sup" else "_"
-        index.replace_with(f"{marker}({index.get_text()})")
+    replace_code_indices(soup)
     if inline_math:
         for node in soup.find_all(string=inline_math):
-            if node.find_parent(("pre", "code", "cpsyncmath")):
+            if node.find_parent(("pre", "code", "cpsyncmath", "cpsyncexample")):
                 continue
             segments = []
             start = 0
@@ -89,6 +92,12 @@ def statement_markdown(content, url="", *, inline_math=None):
             node.unwrap() if node.name == "a" else node.decompose()
     return StatementConverter(heading_style="ATX", sup_symbol="<sup>", sub_symbol="<sub>",
                               table_infer_header=True).convert_soup(soup).strip()
+
+
+def replace_code_indices(soup):
+    for index in soup.select("code sup, code sub, pre sup, pre sub"):
+        marker = "^" if index.name == "sup" else "_"
+        index.replace_with(f"{marker}({index.get_text()})")
 
 
 def hackerrank_markdown(html, url, original=None):
@@ -119,9 +128,14 @@ def codeforces_markdown(html, url):
         heading.name = "h2"
     for heading in soup.select(".sample-test .input > .title, .sample-test .output > .title"):
         heading.name = "h3"
+    replace_code_indices(soup)
     for sample in soup.select(".sample-test pre"):
         for br in sample.find_all("br"):
             br.replace_with("\n")
-        for line in sample.select(".test-example-line"):
-            line.append("\n")
+        if lines := sample.select(".test-example-line"):
+            text = "\n".join(line.get_text().rstrip() for line in lines)
+        else:
+            text = "\n".join(line.rstrip() for line in sample.get_text().strip("\r\n").splitlines())
+        sample.name = "cpsyncexample"
+        sample.string = text
     return statement_markdown(soup, url, inline_math=CODEFORCES_MATH)

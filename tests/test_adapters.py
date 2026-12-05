@@ -314,6 +314,14 @@ class AdaptersTest(unittest.TestCase):
             self.assertIn(part, statement.body)
         self.assertNotRegex(statement.body, r"Restoring Three Numbers|time limit per test|\$\$\$")
 
+    def test_codeforces_keeps_exact_example_lines_from_wrappers_and_breaks(self):
+        url = "https://codeforces.com/contest/1873/problem/C"
+        fixture = Path(__file__).with_name("fixtures") / "codeforces-multiline-example.html"
+        adapter = self.adapter("codeforces", [(url, fixture.read_text(encoding="utf-8"))], public_only=True)
+        body = adapter.statement(SimpleNamespace(problem_url=url)).body
+        self.assertIn("### Input\n\n```\n2\nX.\n\n .X\n```", body)
+        self.assertIn("### Output\n\n```\n1\n2\n\n3\n```", body)
+
     def leetcode(self, signed_in="alice"):
         graphql = "https://leetcode.com/graphql/"
 

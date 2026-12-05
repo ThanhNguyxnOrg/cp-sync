@@ -27,6 +27,13 @@ from .presentation import render_statement, solution_text
 
 SUBMISSION_FILE = re.compile(r"(?:solution-)?([0-9]+)(?:-[a-z_-]+)?")
 LEGACY_STATEMENT_WRAPPER = '<div class="challenge-body-html">'
+MIGRATION_MESSAGE = "Reconcile competitive programming archive layout"
+CODEFORCES_README = re.compile(
+    r"\A# [^\n]+\n\n\[Original problem\]\(https://codeforces\.com/"
+    r"(?:contest/\d+/problem|gym/\d+/problem|problemset/problem/\d+)/[A-Za-z0-9]+\)\n"
+)
+EXAMPLE_BLOCK = re.compile(r"^### (Input|Output)\n\n(`{3,})\n([\s\S]*?)\n\2$", re.M)
+SPACED_EXAMPLE = re.compile(r"[^\n]+(?:\n{4}[^\n]+)+")
 
 
 def scope(judge, adapter, mode):
@@ -35,6 +42,32 @@ def scope(judge, adapter, mode):
 
 def ordered_after(rows, cursor):
     return sorted(rows, key=lambda row: (row <= cursor, row))
+
+
+def generated_codeforces_readme(git, path, text):
+    if not CODEFORCES_README.match(text) or not any(
+        SPACED_EXAMPLE.fullmatch(match[3]) for match in EXAMPLE_BLOCK.finditer(text)
+    ):
+        return False
+    subjects = git.run("log", "--format=%s", "--", path).splitlines()
+    return bool(subjects) and all(
+        subject == MIGRATION_MESSAGE or subject.startswith("[Codeforces] ") for subject in subjects
+    )
+
+
+def repair_codeforces_examples(original, rendered):
+    examples = list(EXAMPLE_BLOCK.finditer(original))
+    replacements = list(EXAMPLE_BLOCK.finditer(rendered))
+    if [block[1] for block in examples] != [block[1] for block in replacements]:
+        return original
+    for old, new in reversed(list(zip(examples, replacements, strict=True))):
+        if not SPACED_EXAMPLE.fullmatch(old[3]):
+            continue
+        before = [line.strip() for line in old[3].splitlines() if line.strip()]
+        after = [line.strip() for line in new[3].splitlines() if line.strip()]
+        if before == after:
+            original = original[:old.start()] + new[0] + original[old.end():]
+    return original
 
 
 def match_leetcode(git, adapter, path, records, cache, budget):
@@ -207,6 +240,9 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
     removals = set()
     statements = {}
     refresh_statements = set()
+    example_repairs = {}
+    check_examples = (judge.name == "codeforces" and judge.write_statement
+                      and git.run("rev-parse", "--is-shallow-repository").strip() == "false")
     cache = {}
     budget = [config.migration_match_limit]
     cursors = state.setdefault("migration", {})
@@ -250,13 +286,19 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
             file = git.path(statement.as_posix())
             target = statement.as_posix()
             exists = file.exists()
-            if not exists or (target in refresh and
-                              LEGACY_STATEMENT_WRAPPER in file.read_text(encoding="utf-8")):
+            repair = False
+            if exists and check_examples and target in tracked and statement.parts[:2] == ("platforms", "codeforces"):
+                original = file.read_text(encoding="utf-8")
+                repair = generated_codeforces_readme(git, target, original)
+            if not exists or repair or (target in refresh and
+                                        LEGACY_STATEMENT_WRAPPER in file.read_text(encoding="utf-8")):
                 item = found.get(winner) or next(iter(found.values()), None) or legacy_problem(folder, judge, adapter)
                 if item:
                     statements[target] = item
                     if exists:
                         refresh_statements.add(target)
+                    if repair:
+                        example_repairs[target] = original
                 else:
                     print(f"{judge.name}: cannot identify problem for {statement.as_posix()}")
     for rows in archives.values():
@@ -283,7 +325,7 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
         print(f"{'Would remove' if dry_run else 'Removing'} superseded text answer {path.as_posix()}")
     if not dry_run:
         apply_moves(git, moves, removals)
-    lookup_done = rendered = 0
+    lookup_done = rendered = repaired = 0
     readmes = ordered_after(refresh_statements, cursor.get("statement_refresh", "")) + ordered_after(
         statements.keys() - refresh_statements, cursor.get("statement", ""),
     )
@@ -299,6 +341,18 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
         except JUDGE_ERRORS as error:
             print(f"WARNING: {judge.name}: statement lookup failed for {target} ({type(error).__name__})")
             text = None
+        if text and target in example_repairs:
+            original = example_repairs[target]
+            text = repair_codeforces_examples(original, text)
+            if text == original:
+                print(f"{judge.name}: no verified example change for {target}")
+                continue
+            repaired += 1
+            print(f"{'Would repair' if dry_run else 'Repairing'} Codeforces examples in {target}")
+            if not dry_run:
+                write(git.path(target), text)
+            changes.add(target)
+            continue
         if text:
             rendered += 1
             print(f"{'Would write' if dry_run else 'Writing'} {target}")
@@ -318,6 +372,8 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
           f"unmatched={remaining}, deferred folders={deferred}, "
           f"statement candidates={len(readmes)}, statement attempts={lookup_done}, statements rendered={rendered}, "
           f"LeetCode content lookups={config.migration_match_limit - budget[0]}")
+    if check_examples:
+        print(f"{judge.name}: example repair candidates={len(example_repairs)}, examples repaired={repaired}")
     return changes
 
 
@@ -392,7 +448,7 @@ def migrate_archive(git, config, *, dry_run=False, adapters=None):
         state.pop("migration", None)
     if not dry_run and (changes or restore or before != json.dumps(state, sort_keys=True)):
         write(checkpoint, json.dumps(state, indent=2, sort_keys=True) + "\n")
-        git.commit("Reconcile competitive programming archive layout", sorted(changes | {config.state_file}),
+        git.commit(MIGRATION_MESSAGE, sorted(changes | {config.state_file}),
                    datetime.now(UTC), config)
     if failures and config.fail_on_judge_error:
         raise JudgeSyncError(f"judge migration failed: {', '.join(sorted(failures))}")
