@@ -4,6 +4,9 @@ from urllib.parse import urlsplit
 from ..model import Submission, normalize_verdict, number, urlpart
 from .experimental import ExperimentalWebAdapter, Unavailable
 
+PROBLEM_PATH = re.compile(r"/(?:contests/[^/]+/)?problems/([a-z0-9_-]+)/?")
+INLINE_MATH = re.compile(r"\\\((.+?)\\\)", re.S)
+
 
 class Kattis(ExperimentalWebAdapter):
     base_url = "https://open.kattis.com"
@@ -25,16 +28,18 @@ class Kattis(ExperimentalWebAdapter):
             if self.config.accepted_only:
                 params["status"] = "AC"
             page = self.page(url, params=params)
-            table = page.select_one("#submissions-tab table, table.table2.double-rows")
+            table = (page.select_one("#submissions-tab table.table2.double-rows")
+                     or page.select_one("table.table2.double-rows")
+                     or page.select_one("#submissions-tab table"))
             if not table:
                 raise Unavailable("submission table not found; confirm the account and website layout")
-            rows = table.select("tbody tr:has(td)")
+            rows = [row for row in table.select("tbody > tr:has(td)")
+                    if row.has_attr("data-submission-id") or row.get_text(strip=True)]
             if not rows:
                 return
             ids = []
             for row in rows:
                 cells = row.find_all("td", recursive=False)
-                problem = row.select_one("a[href^='/problems/']")
                 detail = row.select_one("a[href^='/submissions/']")
                 sid = row.get("data-submission-id", "")
                 if detail and (match := re.fullmatch(r"/submissions/([0-9]+)", detail["href"])):
@@ -42,8 +47,17 @@ class Kattis(ExperimentalWebAdapter):
                 if not re.fullmatch(r"[0-9]+", sid):
                     continue
                 ids.append(sid)
-                if not problem or len(cells) < 7:
+                if len(cells) < 7:
                     raise Unavailable("submission columns changed")
+                problems = [
+                    (path[1], link.get_text(" ", strip=True))
+                    for link in cells[3].select("a[href]")
+                    if (target := self.local_url(url, link["href"]))
+                    and (path := PROBLEM_PATH.fullmatch(urlsplit(target).path))
+                ]
+                if not problems:
+                    raise Unavailable("submission problem link not found")
+                problem_id, title = problems[-1]
                 status = cells[4].get_text(" ", strip=True)
                 verdict = ("accepted" if row.select_one(".accepted") or re.match(r"^accepted\b", status, re.I)
                            else normalize_verdict(status))
@@ -52,9 +66,9 @@ class Kattis(ExperimentalWebAdapter):
                 when = self.original_time(cells[1], ("%Y-%m-%d %H:%M", "%b %d, %Y %H:%M:%S"))
                 if when:
                     yield Submission(
-                        self.config.name, sid, problem["href"].split("/")[2], problem.get_text(" ", strip=True),
+                        self.config.name, sid, problem_id, title,
                         when, cells[6].get_text(" ", strip=True),
-                        f"{self.base}/submissions/{sid}", self.base + problem["href"],
+                        f"{self.base}/submissions/{sid}", f"{self.base}/problems/{problem_id}",
                         runtime=number(cells[5].get_text(strip=True).removesuffix("s").strip()),
                         verdict=verdict,
                     )
@@ -83,4 +97,28 @@ class Kattis(ExperimentalWebAdapter):
     def statement(self, submission):
         return self.read_statement(submission.problem_url, ".problembody", metadata={
             "Limits": ".problem-summary", "Difficulty": ".difficulty_number",
-        })
+        }, inline_math=INLINE_MATH)
+
+    def statement_from_page(self, page, url, selector, **kwargs):
+        for node in page.select(".problembody .tex2jax_process"):
+            text = node.get_text().strip()
+            for opening, closing in ((r"\[", r"\]"), ("$$", "$$"), (r"\(", r"\)"), ("$", "$")):
+                if text.startswith(opening) and text.endswith(closing) and len(text) > len(opening) + len(closing):
+                    node["data-tex"] = text[len(opening):-len(closing)]
+                    if opening in (r"\[", "$$"):
+                        node["display"] = "block"
+                    break
+        for table in page.select(".problembody table.sample"):
+            headings = table.select("th")
+            samples = table.select("td > pre")
+            if not samples or len(headings) != len(samples):
+                continue
+            sections = []
+            for heading, sample in zip(headings, samples, strict=True):
+                label = page.new_tag("h3")
+                label.string = heading.get_text(" ", strip=True)
+                sample.name = "cpsyncexample"
+                sample.string = sample.get_text().strip("\r\n")
+                sections.extend((label, sample.extract()))
+            table.replace_with(*sections)
+        return super().statement_from_page(page, url, selector, **kwargs)

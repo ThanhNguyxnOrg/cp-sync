@@ -116,6 +116,35 @@ class EngineTests(unittest.TestCase):
             f"owner <42+owner@users.noreply.github.com> owner <42+owner@users.noreply.github.com> {submitted} {submitted}",
         )
 
+    def test_kattis_archives_best_accepted_solution_and_statement_as_owner(self):
+        config = Config([JudgeConfig("kattis", handle="alice")],
+                        author_name="Archive Owner", author_email="42+owner@users.noreply.github.com")
+        fields = {
+            "problem_id": "hello", "problem_name": "Hello, World!",
+            "problem_url": "https://open.kattis.com/problems/hello",
+        }
+        fast = record("kattis", 1, 1700000000, language="Python 3", runtime=0.01, **fields)
+        slow = record("kattis", 2, 1700000001, runtime=0.20, **fields)
+        rejected = record("kattis", 3, 1700000002, verdict="wrong_answer", runtime=0, **fields)
+        image = "https://open.kattis.com/assets/diagram.png"
+        png = b"\x89PNG\r\n\x1a\nexample"
+        with patch.object(FixtureAdapter, "statement", return_value=f"![Diagram]({image})"), patch(
+            "cp_sync.images.StatementImages.fetch", return_value=("png", png),
+        ) as fetch:
+            self.assertEqual(self.execute(config, {"kattis": [slow, rejected, fast]}), 1)
+        fetch.assert_called_once_with(image)
+        folder = self.work / "platforms/kattis/hello-hello-world"
+        self.assertEqual([path.name for path in folder.glob("solution.*")], ["solution.py"])
+        self.assertEqual((folder / "solution.py").read_text(), "// code 1\n")
+        asset, = folder.glob("images/*.png")
+        self.assertEqual(asset.read_bytes(), png)
+        self.assertEqual((folder / "README.md").read_text(),
+                         f"# Hello, World!\n\n[Original problem]({fast.problem_url})\n\n"
+                         f"![Diagram](images/{asset.name})\n")
+        self.assertEqual(self.git.run("log", "-1", "--format=%an <%ae> %at %ct %s").strip(),
+                         "Archive Owner <42+owner@users.noreply.github.com> 1700000000 1700000000 "
+                         "[Kattis] hello. Hello, World! - Runtime 0.01 s")
+
     def test_public_preview_reports_metadata_but_cannot_write(self):
         config = Config([JudgeConfig("codeforces", handle="alice", public_only=True)])
         item = record("codeforces", 1, 1700000000, code=None)
