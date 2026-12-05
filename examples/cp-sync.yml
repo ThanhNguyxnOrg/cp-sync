@@ -1,0 +1,29 @@
+defaults:
+  mode: all-accepted
+  max_submissions: 100
+
+judges:
+  atcoder:
+    handle: your-atcoder-handle
+  codeforces:
+    enabled: false
+    handle: your-codeforces-handle
+  leetcode:
+    enabled: false
+    handle: your-leetcode-handle
+    mode: best
+  hackerrank:
+    enabled: false
+    handle: your-hackerrank-handle
+  dmoj:
+    enabled: false
+    handle: your-dmoj-handle
+  vnoj:
+    enabled: false
+    handle: your-vnoj-handle
+  cses:
+    enabled: false
+    handle: your-cses-handle
+
+# Enable this to insert a managed stats section into an existing or new README.
+# stats_readme: README.md

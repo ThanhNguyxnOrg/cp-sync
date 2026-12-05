@@ -1,0 +1,64 @@
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup
+
+from ..http import HTTP, HTTPError
+from ..model import SyncError
+
+
+class Adapter:
+    base_url = ""
+    interval = 1.1
+    custom_origin = False
+
+    def __init__(self, config, http=None):
+        self.config = config
+        self.http = http or HTTP(self.interval)
+        self.base = (config.base_url or self.base_url).rstrip("/")
+        if not self.custom_origin and self.base != self.base_url:
+            raise SyncError(f"{config.name}: custom base_url is not supported")
+        url = urlsplit(self.base)
+        if (url.scheme != "https" or not url.hostname or url.username or url.password
+                or url.fragment or url.query or url.path):
+            raise SyncError(f"{config.name}: base_url must be an HTTPS origin")
+        self.handle = config.handle
+        self.headers = {}
+        self.warnings = set()
+
+    def json(self, path, **kwargs):
+        return self.http.json(self.base + path, headers=self.headers, **kwargs)
+
+    def page(self, url, **kwargs):
+        return BeautifulSoup(self.http.text(url, **kwargs), "html.parser")
+
+    def source(self, submission):
+        return submission.code
+
+    def statement(self, submission):
+        return None
+
+    def warn_once(self, kind, message):
+        if kind not in self.warnings:
+            self.warnings.add(kind)
+            print(f"WARNING: {self.config.name}: {message}")
+
+    def read_statement(self, url, selector, **kwargs):
+        try:
+            node = self.page(url, **kwargs).select_one(selector)
+            if node:
+                return str(node)
+        except HTTPError as error:
+            if error.status not in (302, 401, 403, 404):
+                raise
+        return None
+
+
+def unique_pages():
+    seen = set()
+
+    def check(batch):
+        signature = tuple(str(item["id"]) for item in batch)
+        if not signature or signature in seen:
+            raise SyncError("pagination returned an empty or repeated page")
+        seen.add(signature)
+    return check

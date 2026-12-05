@@ -1,0 +1,202 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from cp_sync.config import Config, JudgeConfig, load
+from cp_sync.engine import run
+from cp_sync.git import Git
+from cp_sync.model import Submission, SyncError, timestamp
+
+
+class FixtureAdapter:
+    base = "https://fixture.test"
+
+    def __init__(self, records):
+        self.records = records
+
+    def list_submissions(self):
+        return self.records
+
+    def source(self, item):
+        return item.code
+
+    def statement(self, item):
+        return "<p>Statement</p>"
+
+
+def record(judge, sid, seconds, **kwargs):
+    fields = {
+        "judge": judge, "submission_id": str(sid), "problem_id": "problem",
+        "problem_name": "Problem", "language": "cpp", "url": "https://fixture.test/sub",
+        "problem_url": "https://fixture.test/problem", "code": f"// code {sid}",
+        "submitted_at": timestamp(seconds),
+    }
+    return Submission(**(fields | kwargs))
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.work = self.root / "archive"
+        self.work.mkdir()
+        bootstrap = object.__new__(Git)
+        bootstrap.root = self.work
+        bootstrap.run("init", "-b", "main")
+        self.git = Git(self.work)
+        self.git.run("config", "user.name", "Fixture")
+        self.git.run("config", "user.email", "fixture@example.invalid")
+        self.git.run("commit", "--allow-empty", "-m", "root")
+
+    def execute(self, settings, feeds, **options):
+        adapters = {name: (lambda _, items=items: FixtureAdapter(items))
+                    for name, items in feeds.items()}
+        return run(self.git, settings, adapters=adapters, **options)
+
+    def test_one_commit_per_accepted_submission_with_original_dates_and_stats(self):
+        config = Config([
+            JudgeConfig("atcoder", handle="alice", write_statement=True),
+            JudgeConfig("dmoj", handle="alice", max_submissions=1, languages=["python"]),
+        ], stats_readme="README.md", author_name="Archive Test")
+        earlier = record("dmoj", 1, 1700000000, language="Python 3")
+        later = record("atcoder", 2, 1700000600)
+        feeds = {"atcoder": [later], "dmoj": [
+            record("dmoj", 3, 1700000002, language="JAVA"), earlier,
+        ]}
+        self.assertEqual(self.execute(config, feeds, dry_run=True), 0)
+        self.assertFalse((self.work / "platforms").exists())
+        self.assertEqual(self.execute(config, feeds), 2)
+        log = self.git.run("log", "--reverse", "--format=%at %ct %an %s", "HEAD~2..HEAD")
+        self.assertEqual(log.splitlines(), [
+            "1700000000 1700000000 Archive Test [dmoj] Problem (1)",
+            "1700000600 1700000600 Archive Test [atcoder] Problem (2)",
+        ])
+        self.assertEqual((self.work / "platforms/atcoder/problem/README.md").read_text(), "<p>Statement</p>\n")
+        self.assertIn("| dmoj | 1 |", (self.work / "README.md").read_text())
+        self.assertEqual(self.execute(config, feeds), 0)
+        self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_public_preview_reports_metadata_but_cannot_write(self):
+        config = Config([JudgeConfig("codeforces", handle="alice", public_only=True)])
+        item = record("codeforces", 1, 1700000000, code=None)
+        with self.assertRaisesRegex(SyncError, "requires dry-run"):
+            self.execute(config, {"codeforces": [item]})
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.execute(config, {"codeforces": [item]}, dry_run=True), 0)
+        self.assertIn("Would archive public metadata for codeforces submission 1", output.getvalue())
+        self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_best_replaces_managed_file_across_languages_only_with_a_better_result(self):
+        settings = Config([JudgeConfig("atcoder", handle="alice", mode="best")])
+        original = record("atcoder", 1, 1700000000, runtime=40, memory=10)
+        slow = record("atcoder", 2, 1700000020, runtime=50, memory=1)
+        fast = record("atcoder", 3, 1699999999, language="Rust", runtime=10)
+        self.assertEqual(self.execute(settings, {"atcoder": [slow, original]}), 1)
+        self.assertTrue((self.work / "platforms/atcoder/problem/solution.cpp").is_file())
+        self.assertEqual(self.execute(settings, {"atcoder": [fast, slow, original]}), 1)
+        self.assertFalse((self.work / "platforms/atcoder/problem/solution.cpp").exists())
+        self.assertTrue((self.work / "platforms/atcoder/problem/solution.rs").is_file())
+        self.assertEqual(self.git.run("log", "-1", "--format=%at %ct").strip(), "1699999999 1699999999")
+        self.assertEqual(self.execute(settings, {"atcoder": [fast, slow, original]}), 0)
+
+    def test_initial_migration_keeps_existing_tracks_and_uses_legacy_leetcode_layout(self):
+        paths = {
+            "platforms/leetcode/0001-two-sum/solution.cpp": "// legacy LC",
+            "platforms/codeforces/contests/619571-contest-619571/A-example/5.cpp": "// legacy CF",
+            "platforms/hackerrank/master/problem/6.cpp": "// legacy HR",
+        }
+        for path, code in paths.items():
+            dest = self.work / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(code)
+        self.git.run("add", "--", *paths)
+        self.git.run("commit", "-m", "[LeetCode Archive Sync] - Two Sum", env={
+            "GIT_AUTHOR_DATE": "2023-11-14T22:13:20+00:00",
+            "GIT_COMMITTER_DATE": "2023-11-14T22:13:20+00:00",
+        })
+        settings = Config([
+            JudgeConfig("leetcode", handle="alice", mode="latest-per-language",
+                        legacy_commit_prefix="[LeetCode Archive Sync]",
+                        path_template="platforms/leetcode/{problem_index}-{problem_slug}/solution.{ext}"),
+            JudgeConfig("codeforces", handle="alice"),
+            JudgeConfig("hackerrank", handle="alice"),
+        ])
+        old = record("leetcode", 7, 1700000000, problem_name="Two Sum", problem_id="two-sum",
+                     problem_index="0001")
+        feeds = {"leetcode": [old],
+                 "codeforces": [record("codeforces", 5, 1700000050)],
+                 "hackerrank": [record("hackerrank", 6, 1700000055)]}
+        self.assertEqual(self.execute(settings, feeds), 0)
+        self.assertEqual({path: (self.work / path).read_text() for path in paths}, paths)
+        new = record("leetcode", 8, 1700000100, problem_name="Two Sum", problem_id="two-sum",
+                     problem_index="0001")
+        self.assertEqual(self.execute(settings, feeds | {"leetcode": [old, new]}), 1)
+        self.assertEqual((self.work / next(iter(paths))).read_text(), "// code 8\n")
+
+    def test_limit_can_resume_and_missing_source_is_not_checkpointed(self):
+        settings = Config([JudgeConfig("atcoder", handle="alice", max_submissions=1)])
+        missing = record("atcoder", 1, 1700000000, code=None)
+        second = record("atcoder", 2, 1700000001)
+        third = record("atcoder", 3, 1700000002)
+        self.assertEqual(self.execute(settings, {"atcoder": [third, second, missing]}), 1)
+        self.assertEqual(self.execute(settings, {"atcoder": [third, second, missing]}), 1)
+        state = json.loads((self.work / ".cp-sync/state.json").read_text())
+        entries = next(iter(state["archives"].values()))
+        self.assertEqual(set(entries), {"2", "3"})
+        self.assertEqual(self.execute(settings, {"atcoder": [record("atcoder", 1, 1700000000)]}), 1)
+
+    def test_rejects_symlinks_and_unrelated_existing_outputs(self):
+        settings = Config([JudgeConfig("atcoder", handle="alice", path_template="outside/{file}")])
+        (self.work / "outside").symlink_to(self.root, target_is_directory=True)
+        self.git.run("add", "--", "outside")
+        self.git.run("commit", "-m", "add symlink")
+        with self.assertRaisesRegex(SyncError, "symlink"):
+            self.execute(settings, {"atcoder": [record("atcoder", 1, 1700000000)]})
+        self.assertFalse((self.root / "1.cpp").exists())
+        settings.judges[0].path_template = "occupied.cpp"
+        (self.work / "occupied.cpp").write_text("manual code")
+        self.git.run("add", "--", "occupied.cpp")
+        self.git.run("commit", "-m", "add manual solution")
+        with self.assertRaisesRegex(SyncError, "refusing to overwrite"):
+            self.execute(settings, {"atcoder": [record("atcoder", 1, 1700000000)]})
+        self.assertEqual((self.work / "occupied.cpp").read_text(), "manual code")
+
+    def test_rejected_push_rebases_and_preserves_both_dates(self):
+        remote = self.root / "origin.git"
+        other = self.root / "other"
+        self.git.run("init", "--bare", "-b", "main", str(remote))
+        self.git.run("remote", "add", "origin", str(remote))
+        self.git.push()
+        self.git.run("clone", str(remote), str(other))
+        upstream = Git(other)
+        upstream.run("config", "user.name", "Upstream")
+        upstream.run("config", "user.email", "upstream@example.invalid")
+        (other / "upstream.txt").write_text("upstream")
+        upstream.run("add", "--", "upstream.txt")
+        upstream.run("commit", "-m", "unrelated upstream change")
+        upstream.push()
+        settings = Config([JudgeConfig("atcoder", handle="alice")])
+        self.execute(settings, {"atcoder": [record("atcoder", 1, 1700000000)]})
+        self.git.push(settings)
+        self.assertTrue((self.work / "upstream.txt").exists())
+        self.assertEqual(self.git.run("log", "-1", "--format=%at %ct %cn").strip(),
+                         "1700000000 1700000000 cp-sync[bot]")
+        upstream.run("fetch", "origin", "main")
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), upstream.run("rev-parse", "FETCH_HEAD"))
+
+
+class ConfigTests(unittest.TestCase):
+    def test_migration_example_parses_with_repository_variables(self):
+        path = Path(__file__).resolve().parents[1] / "examples/competitive-programming.cp-sync.yml"
+        with patch.dict(os.environ, {
+            "LEETCODE_HANDLE": "my-leetcode", "CF_HANDLE": "my-codeforces", "HR_USERNAME": "my-hr",
+        }):
+            config = load(path)
+        self.assertEqual([judge.handle for judge in config.judges], ["my-leetcode", "my-codeforces", "my-hr"])
+        self.assertEqual(config.judges[0].max_submissions, 150)

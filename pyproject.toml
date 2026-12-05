@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cp-sync"
+version = "0.1.0"
+description = "Archive accepted competitive programming submissions in Git"
+requires-python = ">=3.11"
+dependencies = ["requests>=2.32,<3", "PyYAML>=6,<7", "beautifulsoup4>=4.12,<5"]
+
+[project.optional-dependencies]
+test = ["ruff>=0.11,<1"]
+
+[project.scripts]
+cp-sync = "cp_sync.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cp_sync*"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

@@ -1,0 +1,46 @@
+name: Competitive Programming Sync
+description: Archive accepted judge submissions with their original timestamps and configurable Git commits.
+branding:
+  icon: git-commit
+  color: blue
+inputs:
+  config:
+    description: Path to the YAML configuration, relative to the checked-out workspace.
+    default: cp-sync.yml
+  dry-run:
+    description: Fetch and preview submissions without writing or pushing commits.
+    default: 'false'
+  push:
+    description: Push new commits to the checked-out branch on origin.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    - name: Archive submissions
+      shell: bash
+      env:
+        CP_SYNC_CONFIG: ${{ inputs.config }}
+        CP_SYNC_DRY_RUN: ${{ inputs.dry-run }}
+        CP_SYNC_PUSH: ${{ inputs.push }}
+      run: |
+        set -euo pipefail
+        venv="$(mktemp -d "$RUNNER_TEMP/cp-sync.XXXXXX")"
+        trap 'rm -rf "$venv"' EXIT
+        python -m venv "$venv"
+        "$venv/bin/python" -m pip install "$GITHUB_ACTION_PATH"
+        args=(--config "$CP_SYNC_CONFIG" --workspace "$GITHUB_WORKSPACE")
+        case "$CP_SYNC_DRY_RUN" in
+          true) args+=(--dry-run) ;;
+          false) ;;
+          *) echo 'dry-run must be true or false'; exit 1 ;;
+        esac
+        case "$CP_SYNC_PUSH" in
+          true) args+=(--push) ;;
+          false) ;;
+          *) echo 'push must be true or false'; exit 1 ;;
+        esac
+        cd "$GITHUB_WORKSPACE"
+        "$venv/bin/cp-sync" "${args[@]}"

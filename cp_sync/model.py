@@ -1,0 +1,109 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from urllib.parse import quote
+
+
+class SyncError(Exception):
+    pass
+
+
+def timestamp(value):
+    if isinstance(value, (int, float)) or str(value).isdigit():
+        result = datetime.fromtimestamp(float(value), UTC)
+    else:
+        result = datetime.fromisoformat(str(value))
+        result = result.replace(tzinfo=result.tzinfo or UTC).astimezone(UTC)
+    if result.timestamp() <= 0:
+        raise ValueError("submission timestamp must be positive")
+    return result.replace(microsecond=0)
+
+
+def slug(value):
+    text = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:100] or "unknown"
+
+
+def urlpart(value):
+    return quote(str(value), safe="")
+
+
+LANGUAGES = (
+    ("cpp", "cpp", r"c\+\+|cpp|clang\+\+"),
+    ("csharp", "cs", r"c#|csharp|mono"),
+    ("python", "py", r"python|pypy|^py[23]?$"),
+    ("javascript", "js", r"javascript|node\.js|^js(?:\d+)?$"),
+    ("typescript", "ts", r"typescript"),
+    ("kotlin", "kt", r"kotlin|^kt$"),
+    ("java", "java", r"java|^jdk"),
+    ("rust", "rs", r"rust"),
+    ("go", "go", r"golang|^go(?:\b|\d)"),
+    ("ruby", "rb", r"ruby|^rb$"),
+    ("swift", "swift", r"swift"),
+    ("php", "php", r"php"),
+    ("pascal", "pas", r"pascal|delphi|^fpc"),
+    ("scala", "scala", r"scala"),
+    ("haskell", "hs", r"haskell|^ghc"),
+    ("ocaml", "ml", r"ocaml"),
+    ("perl", "pl", r"perl"),
+    ("lua", "lua", r"lua"),
+    ("dart", "dart", r"dart"),
+    ("elixir", "ex", r"elixir"),
+    ("erlang", "erl", r"erlang"),
+    ("racket", "rkt", r"racket"),
+    ("shell", "sh", r"bash|shell"),
+    ("sql", "sql", r"sql"),
+    ("c", "c", r"^(?:gnu\s*|clang\s*)?c(?:\b|\d)"),
+)
+
+
+def language(value):
+    for name, extension, pattern in LANGUAGES:
+        if re.search(pattern, value.lower()):
+            return name, extension
+    return slug(value), "txt"
+
+
+@dataclass
+class Submission:
+    judge: str
+    submission_id: str
+    problem_id: str
+    problem_name: str
+    submitted_at: datetime
+    language: str
+    url: str
+    problem_url: str
+    contest_id: str = ""
+    contest_name: str = ""
+    problem_index: str = ""
+    score: float | None = None
+    runtime: float | None = None
+    memory: float | None = None
+    code: str | None = None
+    statement: str | None = None
+
+    def fields(self, mode, handle):
+        lang, ext = language(self.language)
+        return {
+            "judge": self.judge, "handle": slug(handle), "mode": mode,
+            "contest_id": slug(self.contest_id) if self.contest_id else "practice",
+            "contest_slug": slug(self.contest_name or self.contest_id or "practice"),
+            "problem_id": slug(self.problem_id), "problem_slug": slug(self.problem_name),
+            "problem_name": " ".join(self.problem_name.split()),
+            "problem_index": re.sub(r"[^a-zA-Z0-9_-]", "", self.problem_index),
+            "submission_id": slug(self.submission_id), "lang": lang, "ext": ext,
+            "language": " ".join(self.language.split()), "url": self.url,
+            "problem_url": self.problem_url, "date": self.submitted_at.date().isoformat(),
+            "timestamp": self.submitted_at.isoformat(), "score": self.score,
+            "runtime": self.runtime, "memory": self.memory,
+        }
+
+
+def number(value):
+    try:
+        result = float(value)
+        return result if 0 <= result < float("inf") else None
+    except (TypeError, ValueError):
+        return None

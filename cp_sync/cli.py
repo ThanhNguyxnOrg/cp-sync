@@ -1,0 +1,32 @@
+import argparse
+import sys
+from pathlib import Path
+
+from .config import load
+from .engine import run
+from .git import Git
+from .model import SyncError
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Archive accepted judge submissions in Git")
+    parser.add_argument("--config", type=Path, default=Path("cp-sync.yml"))
+    parser.add_argument("--workspace", type=Path, default=Path.cwd())
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--push", action="store_true", help="push new commits to origin")
+    args = parser.parse_args(argv)
+    try:
+        config = load(args.config)
+        git = Git(args.workspace)
+        if args.push and not (args.dry_run or config.dry_run):
+            git.run("symbolic-ref", "--short", "HEAD")
+        count = run(git, config, dry_run=args.dry_run)
+        if args.push and count:
+            git.push(config)
+    except SyncError as error:
+        print(f"cp-sync: {error}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, TypeError, OSError):
+        print("cp-sync: unexpected judge response or filesystem error", file=sys.stderr)
+        return 1
+    return 0

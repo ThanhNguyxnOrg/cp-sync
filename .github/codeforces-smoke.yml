@@ -1,0 +1,6 @@
+judges:
+  codeforces:
+    handle: tourist
+    since: 2025-01-01
+    max_submissions: 1
+    public_only: true
