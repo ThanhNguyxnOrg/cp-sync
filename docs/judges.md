@@ -230,14 +230,12 @@ Install Python with its `py` launcher and use Git for Windows. Use [`import-once
 
 ```powershell
 Invoke-WebRequest 'https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.ps1' -OutFile import-once.ps1
-powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive 'owner/archive-repo' -SpojHandle 'spoj-username' -VnojHandle 'vnoj-username'
+powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive 'owner/archive-repo' -SpojHandle 'spoj-username' -VnojHandle 'vnoj-username' -DmojHandle 'dmoj-username'
 ```
-
-For DMOJ, add `-DmojHandle dmoj-username` using the script from a cp-sync checkout or a release that includes the DMOJ option.
 
 ### macOS or Linux (Bash)
 
-Use [`import-once.sh`](../scripts/import-once.sh) from a checkout of cp-sync. The Bash script will be available from the `v1` download URL after the release that includes it:
+Download [`import-once.sh`](../scripts/import-once.sh) from the stable `v1` tag:
 
 ```bash
 curl -fsSLo import-once.sh https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.sh
