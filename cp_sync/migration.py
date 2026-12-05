@@ -10,11 +10,12 @@ from types import SimpleNamespace
 from .config import JUDGES
 from .engine import (
     JUDGE_ERRORS,
+    candidate_rank,
     file_fields,
     group,
     rank,
     read_checkpoint,
-    selection_rank,
+    text_rank_override,
     warn_judge_failure,
     write,
 )
@@ -69,9 +70,12 @@ def match_leetcode(git, adapter, path, records, cache, budget):
 
 
 def checkpoint_row(item, path, mode):
-    return {"id": item.submission_id, "judge": item.judge, "path": path.as_posix(),
-            "problem_id": item.problem_id, "submitted_at": item.submitted_at.isoformat(),
-            "rank": rank(item, mode)}
+    row = {"id": item.submission_id, "judge": item.judge, "path": path.as_posix(),
+           "problem_id": item.problem_id, "submitted_at": item.submitted_at.isoformat(),
+           "rank": rank(item, mode)}
+    if mode == "best":
+        row.update(text_rank_override(item, path))
+    return row
 
 
 def migration_folders(git, judge, owned, tracked):
@@ -113,7 +117,7 @@ def resolve_folder(git, adapter, judge, paths, owned, records, by_slug, cache, b
 def moves_for_folder(git, judge, paths, found):
     choices = [p for p, item in found.items() if item.verdict == "accepted"]
     # Without proof for an existing file that could be the best accepted submission, don't replace it.
-    best = max(choices, key=lambda p: selection_rank(rank(found[p], "best"), "best"), default=None)
+    best = max(choices, key=lambda p: candidate_rank(found[p], "best"), default=None)
     winner = best if len(found) == len(paths) else None
     moves = {}
     for path, item in found.items():

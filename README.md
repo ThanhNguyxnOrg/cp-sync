@@ -169,8 +169,8 @@ Settings on each judge:
 
 | Mode | What is kept |
 | --- | --- |
-| `best` (default) | One Accepted solution per problem. Lower runtime wins, then lower memory, then the earliest submission. Missing metrics rank below known ones. |
-| `best-per-language` | One Accepted solution per problem and normalized language, with the same ranking as `best`. |
+| `best` (default) | One primary Accepted solution per problem. Programming-language submissions take priority over plain-text answers; then lower runtime, lower memory, and the earliest submission win. Missing metrics rank below known ones. A displaced plain-text answer is kept as `solution-<submission id>.txt` with the default layout. |
+| `best-per-language` | One Accepted solution per problem and normalized language, ranked by runtime, memory, and submission time within each language. |
 | `all-accepted` | Every matching submission, with its own ID-named source file and commit. With `verdicts: all`, this keeps all completed attempts whose source is accessible. |
 | `latest` | The newest matching submission per problem and verdict. |
 | `latest-per-language` | The newest matching submission per problem, verdict and normalized language. |

@@ -77,13 +77,26 @@ def rank(submission, mode):
             -memory if memory is not None else -1e100, *tie]
 
 
-def selection_rank(stored, mode, submitted_at=None):
+def selection_rank(stored, mode, submitted_at=None, *, is_text=False):
     date, sid, label = stored[-3:]
     if submitted_at:
         date = timestamp(submitted_at).timestamp()
     if mode in ("best", "best-per-language"):
-        return (*stored[1:3], -date, -sid, label)
+        return (mode == "best" and not is_text, *stored[1:3], -date, -sid, label)
     return (date, sid, label)
+
+
+def candidate_rank(item, mode):
+    return selection_rank(rank(item, mode), mode, is_text=language(item.language)[0] == "text")
+
+
+def text_rank_override(item, path):
+    is_text = language(item.language)[0] == "text"
+    return {"is_text": is_text} if is_text != (Path(path).suffix.casefold() == ".txt") else {}
+
+
+def entry_is_text(entry):
+    return entry.get("is_text", Path(entry["path"]).suffix.casefold() == ".txt")
 
 
 def group(submission, mode):
@@ -112,17 +125,20 @@ def select(submissions, judge, entries, existing_ids):
         if judge.since and item.submitted_at < judge.since:
             continue
         slot = group(item, judge.mode)
-        quality = selection_rank(rank(item, judge.mode), judge.mode)
+        quality = candidate_rank(item, judge.mode)
         current = entries.get(slot)
         if judge.mode == "all-accepted" and (current or item.submission_id in existing_ids):
             continue
         if current:
             if current["id"] == item.submission_id:
                 continue
-            current_rank = selection_rank(current["rank"], judge.mode, current.get("submitted_at"))
+            current_rank = selection_rank(
+                current["rank"], judge.mode, current.get("submitted_at"),
+                is_text=entry_is_text(current),
+            )
             if quality <= current_rank:
                 continue
-        if slot not in groups or quality > selection_rank(rank(groups[slot], judge.mode), judge.mode):
+        if slot not in groups or quality > candidate_rank(groups[slot], judge.mode):
             groups[slot] = item
     return sorted(groups.items(), key=lambda pair: rank(pair[1], "latest"))
 
@@ -370,7 +386,9 @@ def run(git, config, *, dry_run=False, adapters=None):
             accepted_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), "all-accepted"])
             accepted_entries = state["archives"].get(accepted_key, {})
             prior = accepted_entries.get(current["id"])
-            if prior and prior["path"] == current["path"]:
+            replacing_text = (not prior and judge.mode == "best" and entry_is_text(current)
+                              and language(item.language)[0] != "text")
+            if (prior and prior["path"] == current["path"]) or replacing_text:
                 if judge.mode == "best" or old == solution:
                     previous_path = Path(current["path"])
                     saved = previous_path.with_name(f"solution-{slug(current['id'])}{previous_path.suffix}").as_posix()
@@ -434,10 +452,15 @@ def run(git, config, *, dry_run=False, adapters=None):
             "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
             "judge": judge.name, "submitted_at": item.submitted_at.isoformat(),
         }
+        if judge.mode == "best":
+            entries[slot].update(text_rank_override(item, relative))
         if default_folder or prior_copy or (current and current.get("problem_id")):
             entries[slot]["problem_id"] = fields["problem_id"]
             problem_folders[folder_key] = fields["problem_folder"]
         if prior_copy and judge.mode == "best":
+            if replacing_text and prior_copy.is_file():
+                accepted_entries = state["archives"].setdefault(accepted_key, accepted_entries)
+                accepted_entries[current["id"]] = current | {"rank": current["rank"][-3:]}
             accepted_entries[item.submission_id] = entries[slot] | {"rank": rank(item, "all-accepted")}
         write(solution, solution_text(item, judge.solution_header))
         saved_outcomes = refresh_outcomes()
