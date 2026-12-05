@@ -1,6 +1,8 @@
 import re
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
+from ..http import HTTPError
 from ..model import Submission, normalize_verdict, number, urlpart
 from .experimental import ExperimentalWebAdapter, Unavailable
 
@@ -11,17 +13,38 @@ INLINE_MATH = re.compile(r"\\\((.+?)\\\)", re.S)
 class Kattis(ExperimentalWebAdapter):
     base_url = "https://open.kattis.com"
 
+    def __init__(self, config, http=None):
+        super().__init__(config, http)
+        self.headers = {"User-Agent": "kattis-cli-submit"}
+
+    def page(self, url, **kwargs):
+        return super().page(url, headers=self.headers, **kwargs)
+
+    @contextmanager
+    def history_request(self, url):
+        try:
+            yield
+        except HTTPError as error:
+            if not error.blocked_by and error.status not in self.history_access_statuses:
+                raise
+            detail = f"HTTP {error.status}"
+            if error.blocked_by:
+                detail += f", {error.blocked_by}"
+            raise Unavailable(f"history request to {urlsplit(url).path} failed ({detail})") from None
+
     def history(self):
         token = (self.config.secret("token", "KATTIS_TOKEN", optional=True) or "").strip()
         if not token:
             raise Unavailable("set the Kattis token from .kattisrc")
         handle = self.handle.strip()
-        login = self.http.request(
-            "POST", self.base + "/login", headers={"User-Agent": "kattis-cli-submit"},
-            data={"user": handle, "script": "true", "token": token},
-        )
+        login_url = self.base + "/login"
+        with self.history_request(login_url):
+            login = self.http.request(
+                "POST", login_url, headers=self.headers,
+                data={"user": handle, "script": "true", "token": token},
+            )
         if login.status_code != 200:
-            raise Unavailable(f"script login returned HTTP {login.status_code}; expected HTTP 200")
+            raise Unavailable(f"script login at /login returned HTTP {login.status_code}; expected HTTP 200")
         page_index = 0
         seen = set()
         url = f"{self.base}/users/{urlpart(handle)}"
@@ -29,7 +52,8 @@ class Kattis(ExperimentalWebAdapter):
             params = {"tab": "submissions", "page": page_index}
             if self.config.accepted_only:
                 params["status"] = "AC"
-            page = self.page(url, params=params)
+            with self.history_request(url):
+                page = self.page(url, params=params)
             table = (page.select_one("#submissions-tab table.table2.double-rows")
                      or page.select_one("table.table2.double-rows")
                      or page.select_one("#submissions-tab table"))

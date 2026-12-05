@@ -2,13 +2,15 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
+from email.message import Message
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from requests import Response
 from test_adapters import FixtureHTTP
 
 from cp_sync.config import JudgeConfig
-from cp_sync.http import HTTPError
+from cp_sync.http import HTTP, HTTPError
 from cp_sync.judges import ADAPTERS
 from cp_sync.model import Submission, language, timestamp
 from cp_sync.presentation import submission_summary
@@ -65,9 +67,11 @@ class ExperimentalAdaptersTest(unittest.TestCase):
              response("Success")),
             page(0, row(32, "Accepted") + row(31, "Wrong Answer")),
             page(1, row(30, "Accepted")), page(2),
-            (base + "/submissions/32", '<a href="/submissions/32/source/hello.cpp">Download</a>'
+            (request(base + "/submissions/32", headers={"User-Agent": "kattis-cli-submit"}),
+             '<a href="/submissions/32/source/hello.cpp">Download</a>'
              '<a href="https://elsewhere.test/submissions/32/source/fake.cpp">Ignore</a>'),
-            (base + "/submissions/32/source/hello.cpp", response("int main() {}")),
+            (request(base + "/submissions/32/source/hello.cpp", headers={"User-Agent": "kattis-cli-submit"}),
+             response("int main() {}")),
             (base + "/submissions/30", '<a href="/submissions/30/source/a.cpp">A</a>'
              '<a href="/submissions/30/source/b.cpp">B</a>'),
         ])
@@ -98,6 +102,34 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             self.assertEqual(adapter.list_submissions(), [])
         self.assertEqual(output.getvalue(), "")
         self.assertFalse(adapter.http.responses)
+
+    def test_kattis_history_403_logs_path_and_keeps_login_cookie_and_cli_agent(self):
+        base = "https://open.kattis.com"
+        http = HTTP(interval=0)
+        self.addCleanup(http.session.close)
+        adapter = ADAPTERS["kattis"](JudgeConfig("kattis", handle="alice"), http)
+        headers = Message()
+        headers["Set-Cookie"] = "session=fixture-cookie; Path=/; Secure"
+        login = Response()
+        login.status_code = 200
+        login._content = b""
+        login.raw = SimpleNamespace(_original_response=SimpleNamespace(msg=headers))
+        forbidden = Response()
+        forbidden.status_code = 403
+        forbidden._content = b"forbidden"
+
+        with patch.dict(os.environ, {"KATTIS_TOKEN": "fixture-token"}), redirect_stdout(io.StringIO()) as output:
+            with patch.object(http.session.get_adapter(base), "send", side_effect=[login, forbidden]) as send:
+                self.assertEqual(adapter.list_submissions(), [])
+        post, get = (call.args[0] for call in send.call_args_list)
+        self.assertEqual((post.method, post.url), ("POST", base + "/login"))
+        self.assertEqual((get.method, get.url), ("GET", base + "/users/alice?tab=submissions&page=0&status=AC"))
+        self.assertEqual(post.headers["User-Agent"], "kattis-cli-submit")
+        self.assertEqual(get.headers["User-Agent"], "kattis-cli-submit")
+        self.assertEqual(get.headers["Cookie"], "session=fixture-cookie")
+        self.assertIn("history request to /users/alice failed (HTTP 403)", output.getvalue())
+        self.assertNotIn("tab=submissions", output.getvalue())
+        self.assertNotIn("fixture-", output.getvalue())
 
     def test_kattis_contest_problem_and_statement_format(self):
         base = "https://open.kattis.com"
@@ -426,7 +458,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(kattis.list_submissions(), [])
             self.assertEqual(spoj.list_submissions(), [])
-        self.assertIn("HTTP 403", output.getvalue())
+        self.assertIn("history request to /login failed (HTTP 403)", output.getvalue())
         self.assertIn("unexpected SPOJ login target", output.getvalue())
         self.assertNotIn("fixture", output.getvalue())
 
