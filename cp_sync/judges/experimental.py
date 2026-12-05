@@ -51,7 +51,7 @@ class ExperimentalWebAdapter(PublicArchiveAdapter):
                 else:
                     continue
             try:
-                return timestamp(when.replace(tzinfo=when.tzinfo or ZoneInfo(self.config.timezone)))
+                return timestamp(when, default_timezone=when.tzinfo or ZoneInfo(self.config.timezone))
             except ZoneInfoNotFoundError:
                 raise Unavailable("timezone must be an IANA timezone name") from None
         self.warn_once("timestamp", "submission has no recognizable original timestamp; skipping it")

@@ -68,14 +68,17 @@ class AdaptersTest(unittest.TestCase):
             (base + "/reviews/7", review | {"policy": "private"}),
             (base + "/reviews/7", review | {"problemId": "0002"}),
             (base + "/reviews/7", review),
+            ("https://onlinejudge.u-aizu.ac.jp/resources/descriptions/en/0001.html",
+             "<p>Statement without a title</p><h2>Input</h2><p>Read an integer.</p>"),
         ])
         adapter.page_size = 2
         item, = adapter.list_submissions()
         self.assertEqual((item.submitted_at, item.runtime, language(item.language)),
-                         (timestamp(1700000000), 0, ("cpp", "cpp")))
+                         (datetime(2023, 11, 14, 22, 13, 20, 123000, tzinfo=UTC), 0, ("cpp", "cpp")))
         self.assertIsNone(adapter.source(item))
         self.assertIsNone(adapter.source(item))
         self.assertEqual(adapter.source(item), "// fixture")
+        self.assertIn("<p>Statement without a title</p>", adapter.statement(item).body)
         self.assertFalse(adapter.http.responses)
 
     def test_library_checker_offsets_and_source_identity(self):
@@ -100,7 +103,7 @@ class AdaptersTest(unittest.TestCase):
             (base + "/25", {"overview": first, "source": "fn main() {}"}),
         ])
         item, = adapter.list_submissions()
-        self.assertEqual(item.submitted_at.isoformat(), "2025-05-04T11:10:24+00:00")
+        self.assertEqual(item.submitted_at.isoformat(), "2025-05-04T11:10:24.476191+00:00")
         self.assertEqual(language(item.language), ("rust", "rs"))
         self.assertIsNone(adapter.source(item))
         self.assertEqual(adapter.source(item), "fn main() {}")
@@ -311,6 +314,7 @@ class AdaptersTest(unittest.TestCase):
             ("https://atcoder.jp/contests/abc300/submissions/502", HTTPError("atcoder.jp", 403)),
         ])
         first, second = list(adapter.list_submissions())
+        self.assertEqual(first.submitted_at.isoformat(), "2023-11-14T22:21:40+00:00")
         self.assertEqual(first.problem_name, "N-choice question")
         self.assertEqual(adapter.source(first), "if i < 2:\n    print(i)")
         self.assertIsNone(adapter.source(second))

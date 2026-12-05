@@ -57,4 +57,4 @@ class Aizu(PublicArchiveAdapter):
 
     def statement(self, submission):
         url = f"{self.base}/resources/descriptions/en/{urlpart(submission.problem_id)}.html"
-        return self.read_statement(url, "h1", fragment=True)
+        return self.read_statement(url, 'h1, h2:-soup-contains("Input")', fragment=True)

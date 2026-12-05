@@ -1,5 +1,4 @@
 import re
-from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -44,8 +43,7 @@ class Yukicoder(PublicArchiveAdapter):
                 sid = self.cell(row, ".col-id")
                 if not re.fullmatch(r"[0-9]+", sid):
                     continue
-                local = datetime.fromisoformat(self.cell(row, ".col-date"))
-                date = timestamp(local.replace(tzinfo=local.tzinfo or ZoneInfo("Asia/Tokyo")))
+                date = timestamp(self.cell(row, ".col-date"), default_timezone=ZoneInfo("Asia/Tokyo"))
                 if self.config.since and date < self.config.since:
                     return
                 yield Submission(

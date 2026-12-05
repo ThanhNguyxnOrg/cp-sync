@@ -25,7 +25,7 @@ ACTION_CREDENTIALS = {
     "spoj": {"password": "password"},
     "codechef": {"cookie": "cookie"},
 }
-ACTION_TIMEZONES = {"timus": "Asia/Yekaterinburg", "codechef": "Asia/Kolkata"}
+JUDGE_TIMEZONES = {"timus": "Asia/Yekaterinburg", "codechef": "Asia/Kolkata"}
 
 
 def keys(data, allowed, label):
@@ -53,10 +53,14 @@ class JudgeConfig:
     base_url: str = ""
     credentials: dict[str, str] = field(default_factory=dict)
     contests: list[str] = field(default_factory=list)
-    timezone: str = "UTC"
+    timezone: str | None = None
     legacy_commit_prefix: str = ""
     public_only: bool = False
     verdicts: tuple[str, ...] = ("accepted",)
+
+    def __post_init__(self):
+        if self.timezone is None:
+            self.timezone = JUDGE_TIMEZONES.get(self.name, "UTC")
 
     def allows_verdict(self, verdict):
         return bool(verdict) and ("all" in self.verdicts or verdict in self.verdicts)
@@ -105,7 +109,7 @@ def merge_action_inputs(judge_map):
         if name not in judge_map:
             if not handle:
                 continue
-            judge_map[name] = {"timezone": ACTION_TIMEZONES[name]} if name in ACTION_TIMEZONES else {}
+            judge_map[name] = {}
         options = judge_map[name]
         keys(options, JudgeConfig.__dataclass_fields__.keys() - {"name"}, name)
         if handle:
