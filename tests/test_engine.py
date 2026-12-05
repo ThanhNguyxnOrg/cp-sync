@@ -465,9 +465,11 @@ class EngineTests(unittest.TestCase):
         )])
         old = record("leetcode", 1, 1700000000, problem_name="Two Sum", problem_id="two-sum")
         other = record("leetcode", 2, 1700000000, problem_name="Another Problem", problem_id="another-problem")
-        with (patch.object(FixtureAdapter, "problem_index", return_value="0001", create=True),
+        with (patch.object(FixtureAdapter, "prefetch_problem_indices", create=True) as prefetch,
+              patch.object(FixtureAdapter, "problem_index", return_value="0001", create=True),
               patch.object(FixtureAdapter, "source", side_effect=AssertionError("source requested"))):
             self.assertEqual(self.execute(settings, {"leetcode": [old]}), 0)
+        prefetch.assert_called_once_with([old])
         self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
         self.assertFalse(solution.exists())
         self.assertFalse((self.work / settings.state_file).exists())

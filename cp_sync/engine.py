@@ -209,6 +209,16 @@ def warn_judge_failure(failures, judge, phase, error):
     failures.add(judge.name)
 
 
+def timed_lookup(totals, counts, judge, phase, lookup, *args):
+    key = (judge.name, phase)
+    counts[key] += 1
+    started = monotonic()
+    try:
+        return lookup(*args)
+    finally:
+        totals[key] += monotonic() - started
+
+
 def run(git, config, *, dry_run=False, adapters=None):
     dry_run = dry_run or config.dry_run
     if not dry_run and any(judge.public_only for judge in config.judges):
@@ -226,6 +236,10 @@ def run(git, config, *, dry_run=False, adapters=None):
     problem_folders = {}
     pending = []
     failures = set()
+    lookup_times = Counter()
+    lookup_counts = Counter()
+    legacy_skips = Counter()
+    source_judges = []
     for judge in config.judges:
         cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
         try:
@@ -250,6 +264,16 @@ def run(git, config, *, dry_run=False, adapters=None):
             continue
         print(f"{judge.name}: fetched {len(records)} candidate record(s) in {monotonic() - started:.1f}s")
         candidates = select(records, judge, entries, existing_ids)
+        source_judges.append(judge.name)
+        if cutoff and not judge.public_only and hasattr(adapter, "prefetch_problem_indices"):
+            missing = [item for slot, item in candidates if slot not in entries and item.verdict == "accepted"
+                       and item.submitted_at <= cutoff and not item.problem_index]
+            if missing:
+                try:
+                    timed_lookup(lookup_times, lookup_counts, judge, "legacy", adapter.prefetch_problem_indices, missing)
+                except JUDGE_ERRORS as error:
+                    warn_judge_failure(failures, judge, "problem lookup", error)
+                    continue
         for slot, item in candidates:
             pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key))
     pending.sort(key=lambda event: rank(event[0], "latest"))
@@ -271,19 +295,22 @@ def run(git, config, *, dry_run=False, adapters=None):
         if legacy and item.submitted_at <= cutoff:
             if not item.problem_index and hasattr(adapter, "problem_index"):
                 try:
-                    item = replace(item, problem_index=adapter.problem_index(item))
+                    item = replace(item, problem_index=timed_lookup(
+                        lookup_times, lookup_counts, judge, "legacy", adapter.problem_index, item,
+                    ))
                 except JUDGE_ERRORS as error:
                     warn_judge_failure(failures, judge, "problem lookup", error)
                     continue
             if item.problem_index:
                 path = solution_path(file_fields(item, judge), judge)
                 if path in legacy_paths or path in tracked:
+                    legacy_skips[judge.name] += 1
                     continue
         try:
             if hasattr(adapter, "details"):
-                item = adapter.details(item)
+                item = timed_lookup(lookup_times, lookup_counts, judge, "source", adapter.details, item)
             else:
-                item = replace(item, code=adapter.source(item))
+                item = replace(item, code=timed_lookup(lookup_times, lookup_counts, judge, "source", adapter.source, item))
         except JUDGE_ERRORS as error:
             warn_judge_failure(failures, judge, "source", error)
             continue
@@ -307,6 +334,7 @@ def run(git, config, *, dry_run=False, adapters=None):
                             "choose a distinct path_template for each problem, submission or mode")
         allow_legacy = legacy and relative in tracked
         if legacy and item.submitted_at <= cutoff and (allow_legacy or relative in legacy_paths):
+            legacy_skips[judge.name] += 1
             continue
         if solution.exists() and solution != old and not allow_legacy:
             if judge.mode == "all-accepted" and item.code and solution.read_text(encoding="utf-8").rstrip("\n") in (
@@ -334,7 +362,9 @@ def run(git, config, *, dry_run=False, adapters=None):
             key = (adapter, item.problem_url)
             if key not in statements:
                 try:
-                    statements[key] = item.statement or adapter.statement(item)
+                    statements[key] = item.statement or timed_lookup(
+                        lookup_times, lookup_counts, judge, "statement", adapter.statement, item,
+                    )
                 except SyncError as error:
                     print(f"WARNING: {judge.name}: problem statement unavailable ({error}); archiving source only")
                     statements[key] = None
@@ -364,6 +394,12 @@ def run(git, config, *, dry_run=False, adapters=None):
             paths.add(config.stats_readme)
         git.commit(message, sorted(paths), item.submitted_at, config)
         writes += 1
+    for name in source_judges:
+        elapsed = sum(lookup_times[name, phase] for phase in ("legacy", "source", "statement"))
+        print(f"{name}: source phase lookups took {elapsed:.1f}s: "
+              f"legacy problem IDs {lookup_times[name, 'legacy']:.1f}s ({legacy_skips[name]} legacy paths skipped), "
+              f"source {lookup_times[name, 'source']:.1f}s ({lookup_counts[name, 'source']} lookups), "
+              f"statements {lookup_times[name, 'statement']:.1f}s ({lookup_counts[name, 'statement']} lookups)")
     if restore_state and not writes:
         if dry_run:
             print(f"Would restore archive checkpoint {config.state_file} from Git history")

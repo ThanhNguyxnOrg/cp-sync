@@ -21,13 +21,15 @@ def submission_verdict(item):
     return verdict
 
 
-def safe_scope(item, contest):
+def scope_rejection(item, contest):
     actual = item.get("contest_slug")
-    return (
-        (not actual or isinstance(actual, str) and actual.casefold() == contest.casefold())
-        and item.get("company") in (None, "", False, {})
-        and not any(affirmative(item.get(key)) for key in ("custom", "is_custom"))
-    )
+    if item.get("company") not in (None, "", False, {}):
+        return "company assessment"
+    if any(affirmative(item.get(key)) for key in ("custom", "is_custom")):
+        return "custom assessment"
+    if actual and (not isinstance(actual, str) or actual.casefold() != contest.casefold()):
+        return "contest mismatch"
+    return None
 
 
 class HackerRank(Adapter):
@@ -155,7 +157,7 @@ class HackerRank(Adapter):
                     tracked += 1
                     continue
                 verdict = submission_verdict(item)
-                if not safe_scope(item, contest) or not self.config.allows_verdict(verdict):
+                if scope_rejection(item, contest) or not self.config.allows_verdict(verdict):
                     continue
                 challenge = item.get("challenge") or {}
                 slug = value(challenge, "slug", "challenge_slug") or item.get("challenge_slug")
@@ -222,6 +224,8 @@ class HackerRank(Adapter):
                 return None
             self.detail_rate_limits = 0
             if not error.blocked_by and error.status in (403, 404):
+                self.warn_once(("detail-http", sid),
+                               f"submission {sid} detail unavailable (HTTP {error.status}); will retry next run")
                 return None
             raise
         self.detail_rate_limits = 0
@@ -235,10 +239,13 @@ class HackerRank(Adapter):
             return self.unexpected_detail(sid, "owner mismatch")
         if detail_id is not None and str(detail_id) != sid:
             return self.unexpected_detail(sid, "ID mismatch")
-        if not safe_scope(item, contest):
-            return self.unexpected_detail(sid, "out of scope")
+        if reason := scope_rejection(item, contest):
+            return self.unexpected_detail(sid, reason)
         if verdict is not None and submission_verdict(item) != expected_verdict:
             return self.unexpected_detail(sid, "verdict mismatch")
+        if not (code := self.code(item)) or not code.strip():
+            self.warn_once(("detail-code", sid),
+                           f"submission {sid} detail did not include source code; will retry next run")
         return item
 
     def defer_detail(self, sid, error):
