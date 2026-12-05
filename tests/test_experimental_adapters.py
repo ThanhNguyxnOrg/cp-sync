@@ -10,7 +10,7 @@ from test_adapters import FixtureHTTP
 from cp_sync.config import JudgeConfig
 from cp_sync.http import HTTPError
 from cp_sync.judges import ADAPTERS
-from cp_sync.model import language
+from cp_sync.model import Submission, language, timestamp
 from cp_sync.presentation import submission_summary
 
 
@@ -366,6 +366,38 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(item.submitted_at.isoformat(), "2026-12-05T16:00:13+00:00")
         self.assertEqual((item.problem_url, item.contest_id), (base + route, "PCPP01"))
         self.assertEqual((item.runtime, item.memory), (0, 3.7))
+        self.assertFalse(adapter.http.responses)
+
+    def test_codechef_prefers_structured_markdown_to_legacy_example_body(self):
+        base = "https://www.codechef.com"
+        adapter = self.adapter("codechef", [
+            (base + "/api/contests/PCPP01/problems/INSTNOODLE", {
+                "status": "success", "problem_code": "INSTNOODLE", "problem_name": "Chef and Instant Noodles",
+                "body": "This is an example statement in markdown.",
+                "problemComponents": {
+                    "statement": "Cook **noodles** in $X$ stoves.\n\n![Stoves](/assets/stoves.png)",
+                    "inputFormat": "- Two space-separated integers $X$ and $Y$.",
+                    "inputFormatState": True,
+                    "outputFormat": "- Print the maximum served.",
+                    "constraints": "- $1 \\leq X, Y \\leq 1000$",
+                    "subtasks": "Unpublished section",
+                    "subtasksState": False,
+                    "sampleTestCases": [{"input": "3 7\n", "output": "21", "explanation": "Cook $3$ per minute."}],
+                },
+            }),
+        ])
+        item = Submission("codechef", "21", "INSTNOODLE", "INSTNOODLE", timestamp(1796486413), "C++",
+                          base + "/viewsolution/21", base + "/practice/course/cpp/PCPP01/problems/INSTNOODLE",
+                          contest_id="PCPP01")
+        result = adapter.statement(item)
+        self.assertEqual(result.body, (
+            "Cook **noodles** in $X$ stoves.\n\n![Stoves](/assets/stoves.png)\n\n"
+            "### Input Format\n\n- Two space-separated integers $X$ and $Y$.\n\n"
+            "### Output Format\n\n- Print the maximum served.\n\n"
+            "### Constraints\n\n- $1 \\leq X, Y \\leq 1000$\n\n"
+            "### Sample 1\n\n**Input**\n\n```\n3 7\n```\n\n"
+            "**Output**\n\n```\n21\n```\n\n**Explanation**\n\nCook $3$ per minute."
+        ))
         self.assertFalse(adapter.http.responses)
 
     def test_access_errors_defer_history_for_each_adapter(self):
