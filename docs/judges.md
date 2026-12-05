@@ -210,23 +210,41 @@ judges:
 No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
 
 <a id="windows-one-time-import-for-spoj-and-vnoj"></a>
+<a id="windows-one-time-import"></a>
 
-## Windows one-time import
+## One-time local import
 
-Use [`scripts/import-once.ps1`](../scripts/import-once.ps1) to import existing SPOJ, VNOJ, or DMOJ submissions from your Windows machine. You do not need the daily workflow, a self-hosted runner, or repository secrets. SPOJ and VNOJ use a browser sign-in; DMOJ uses an API token and does not open a browser. The script previews the import and creates local commits. If you confirm publishing, it pushes a new `cp-sync/import-<yyyyMMdd-HHmmss>` branch and opens a pull request, not a direct push to the base branch.
+Import existing SPOJ, VNOJ, or DMOJ submissions on your own machine without setting up the daily workflow, a self-hosted runner, or repository secrets. SPOJ and VNOJ use a dedicated browser profile; DMOJ uses an API token and does not open a browser. Both scripts preview the import and create local commits. If you confirm publishing, they push a new `cp-sync/import-<yyyyMMdd-HHmmss>` branch for a pull request rather than pushing directly to the base branch.
 
-Install Python 3.11+ with the `py` launcher and Git for Windows, and configure your Git author name and email. Download the script from the stable `v1` tag and replace the example repository and usernames before running:
+Install Python 3.11+ and Git, then configure your Git author name and email. Use a desktop session for SPOJ or VNOJ sign-in. Replace the example repository and usernames, and pass only the handles you want to import.
+
+### Windows (PowerShell)
+
+Install Python with its `py` launcher and use Git for Windows. Use [`import-once.ps1`](../scripts/import-once.ps1):
 
 ```powershell
 Invoke-WebRequest 'https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.ps1' -OutFile import-once.ps1
-powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive 'owner/archive-repo' -SpojHandle 'spoj-username' -VnojHandle 'vnoj-username' -DmojHandle 'dmoj-username'
+powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive 'owner/archive-repo' -SpojHandle 'spoj-username' -VnojHandle 'vnoj-username'
 ```
 
-Pass only the handles for the judges you want to import. For DMOJ, use the username from your profile URL and generate an API token for that account in [Edit Profile](https://dmoj.ca/edit/profile/). Paste only the token (no `Bearer` prefix) at the masked prompt, or use an existing `DMOJ_TOKEN` environment variable. Do not include the token on the command line or commit it. No DMOJ cookie is needed.
+For DMOJ, add `-DmojHandle dmoj-username` using the script from a cp-sync checkout or a release that includes the DMOJ option.
 
-The pull request targets `main` by default; use `-Branch <base>` to choose another target. If GitHub CLI (`gh`) is unavailable, not signed in, or cannot open the pull request, the script prints a comparison URL so you can open it yourself. Pass `-NoPush` to keep the import branch local and get instructions for publishing it later. The script never merges a pull request; review the changes and checks before merging.
+### macOS or Linux (Bash)
 
-If the preview reports a Cloudflare challenge or HTTP 403, stop automated import for that judge and archive your submissions manually through the official site. For recurring runs instead of a one-time import, use the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
+Use [`import-once.sh`](../scripts/import-once.sh) from a checkout of cp-sync. The Bash script will be available from the `v1` download URL after the release that includes it:
+
+```bash
+curl -fsSLo import-once.sh https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.sh
+bash import-once.sh --archive owner/archive-repo --spoj-handle spoj-username --vnoj-handle vnoj-username --dmoj-handle dmoj-username
+```
+
+### Credentials and publishing
+
+For DMOJ, use the username from your profile URL and generate an API token for that account in [Edit Profile](https://dmoj.ca/edit/profile/). Paste only the token (no `Bearer` prefix) at the masked prompt, or use an existing `DMOJ_TOKEN` environment variable. Do not include the token on the command line or commit it. No DMOJ cookie is needed.
+
+The pull request targets `main` by default; use `-Branch` (PowerShell) or `--branch` (Bash) to choose another target. If GitHub CLI (`gh`) cannot open the pull request, the script prints a comparison URL instead. Pass `-NoPush` or `--no-push` to keep the import branch local and get instructions for publishing it later. Neither script merges pull requests; review the changes and checks before merging.
+
+The scripts archive only judges whose previews verified new accessible submissions. If you encounter a Cloudflare challenge or HTTP 403, do not try to bypass it; archive your submissions manually through the official site. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
 
 ## Verify a first run
 

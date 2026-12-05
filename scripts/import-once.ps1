@@ -86,12 +86,12 @@ function Invoke-Sync([string]$Name, [switch]$Preview) {
         $PreviousToken = $env:DMOJ_TOKEN
         try {
             $env:DMOJ_TOKEN = [System.Net.NetworkCredential]::new("", $DmojToken).Password
-            & $Python @ArgsForSync; Check "DMOJ sync"
+            & $Python @ArgsForSync
         } finally {
             $env:DMOJ_TOKEN = $PreviousToken
         }
     } else {
-        & $Python @ArgsForSync; Check "$Name sync"
+        & $Python @ArgsForSync
     }
 }
 
@@ -120,6 +120,7 @@ if ((git remote get-url origin) -notmatch "[:/]$([regex]::Escape($Archive))(\.gi
 if (git status --porcelain) { throw "$Directory has uncommitted changes. Commit or stash them first." }
 & git fetch origin $Branch; Check "git fetch"
 $ImportBranch = "cp-sync/import-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+if ($ImportBranch -ceq $Branch) { throw "The import branch must differ from the base branch." }
 & git switch --create $ImportBranch "origin/$Branch"; Check "git switch"
 
 if (-not $AuthorName) { $AuthorName = (git config user.name) }
@@ -135,13 +136,14 @@ foreach ($Name in $Judges.Keys) {
     $Lines = @(
         "author_name: '$($AuthorName -replace "'", "''")'"
         "author_email: '$AuthorEmail'"
+        "fail_on_judge_error: true"
     )
     if ($Name -eq "dmoj") { $Lines += "statement_image_limit: 0" }
     $Lines += @("judges:", "  ${Name}:", "    handle: '$($Judge.Handle)'", "    mode: best")
     if ($Judge.Login) {
         $ProfileDir = Join-Path $Tool "profiles\$Name"
         Step "Sign in to $Name as $($Judge.Handle)"
-        Write-Host "A browser window opens. Sign in (complete any check yourself), then come back here and press Enter."
+        Write-Host "A browser window opens. Sign in, then come back here and press Enter."
         Write-Host "If you are already signed in from a previous run, just press Enter."
         & $Python -m cp_sync.browser $ProfileDir $Judge.Login; Check "Browser sign-in"
         $Lines += @(
@@ -154,16 +156,25 @@ foreach ($Name in $Judges.Keys) {
 }
 
 Step "Preview (nothing is written yet)"
+$Ready = @()
 foreach ($Name in $Configs.Keys) {
-    Invoke-Sync $Name -Preview
+    $Output = Invoke-Sync $Name -Preview
+    $PreviewExit = $LASTEXITCODE
+    $Output | Write-Host
+    $Blocked = $Output -cmatch "^WARNING: ${Name}: .*(Cloudflare challenge|HTTP 403)"
+    if ($PreviewExit -eq 0 -and -not $Blocked -and ($Output -cmatch "^Would archive platforms/$Name/")) {
+        $Ready += $Name
+    } else {
+        Write-Warning "Skipping ${Name}: preview did not verify new accessible submissions."
+    }
 }
-Write-Host "`nCheck the 'Would archive platforms/<judge>/...' lines above. A Cloudflare challenge or HTTP 403 warning means that judge was skipped."
+if (-not $Ready.Count) { Write-Host "Nothing new to archive."; exit 0 }
 if (-not (Confirm "Archive these submissions now?")) { Write-Host "Stopped. No submissions were archived."; exit 0 }
 
 $Before = git rev-parse HEAD
 Step "Archiving (one local commit per submission)"
-foreach ($Name in $Configs.Keys) {
-    Invoke-Sync $Name
+foreach ($Name in $Ready) {
+    Invoke-Sync $Name; Check "$Name sync"
 }
 $New = @(git rev-list "$Before..HEAD")
 Write-Host "`n$($New.Count) new commit(s):"
