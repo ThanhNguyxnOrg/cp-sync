@@ -121,7 +121,7 @@ For each judge, pass the listed action input under `with:` using the correspondi
 | SPOJ ([self-hosted runner recommended](docs/judges.md#optional-self-hosted-runner-for-spoj-and-vnoj)) | `spoj-handle` → `vars.SPOJ_HANDLE` | `spoj-cookie` → `secrets.SPOJ_COOKIE` (preferred), or `spoj-password` → `secrets.SPOJ_PASSWORD` |
 | CodeChef | `codechef-handle` → `vars.CODECHEF_HANDLE` | `codechef-cookie` → `secrets.CODECHEF_COOKIE` |
 
-SPOJ and VNOJ can return a Cloudflare challenge (HTTP 403) on GitHub-hosted runners. If submission history is blocked, cp-sync warns and skips the judge for that run. Self-hosting is optional and does not guarantee access; archive manually if your runner is still blocked.
+SPOJ and VNOJ can return a Cloudflare challenge (HTTP 403) on GitHub-hosted runners. If submission history is blocked, cp-sync warns and skips the judge for that run. Self-hosting is optional and does not guarantee access; archive manually if your runner is still blocked. For local or self-hosted runs you can instead opt in to your own [signed-in browser profile](docs/judges.md#optional-browser-profile-for-spoj-and-vnoj-local-or-self-hosted).
 
 ### Advanced YAML
 

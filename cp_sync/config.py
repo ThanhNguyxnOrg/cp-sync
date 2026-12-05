@@ -58,6 +58,8 @@ class JudgeConfig:
     legacy_commit_prefix: str = ""
     public_only: bool = False
     verdicts: tuple[str, ...] = ("accepted",)
+    browser_profile: str = ""
+    browser_headless: bool = True
 
     def __post_init__(self):
         if self.timezone is None:
@@ -179,7 +181,7 @@ def load(path: Path | None, *, action_inputs=False):
     for name, options in judge_map.items():
         keys(options, JudgeConfig.__dataclass_fields__.keys() - {"name"}, name)
         judge = JudgeConfig(name, **(defaults | options))
-        for field_name in ("enabled", "write_statement", "solution_header", "public_only"):
+        for field_name in ("enabled", "write_statement", "solution_header", "public_only", "browser_headless"):
             if type(getattr(judge, field_name)) is not bool:
                 raise SyncError(f"{name}.{field_name} must be a boolean")
         if not judge.enabled:
@@ -188,7 +190,7 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError("public_only is supported only for Codeforces")
         for field_name in (
             "handle", "handle_env", "path_template", "commit_message", "base_url", "mode", "timezone",
-            "legacy_commit_prefix",
+            "legacy_commit_prefix", "browser_profile",
         ):
             if not isinstance(getattr(judge, field_name), str):
                 raise SyncError(f"{name}.{field_name} must be a string")
@@ -198,6 +200,8 @@ def load(path: Path | None, *, action_inputs=False):
             judge.handle = os.environ.get(judge.handle_env, "")
         if not judge.handle.strip():
             raise SyncError(f"{name}.handle is required")
+        if judge.browser_profile and name not in ("spoj", "vnoj"):
+            raise SyncError("browser_profile is supported only for SPOJ and VNOJ")
         if judge.legacy_commit_prefix and (
             name != "leetcode" or judge.mode not in ("latest", "latest-per-language")
         ):
