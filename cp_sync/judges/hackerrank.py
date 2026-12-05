@@ -4,7 +4,16 @@ from random import uniform
 from time import monotonic, sleep, time
 
 from ..http import HTTPError, RequestBudgetExceeded, retryable_status
-from ..model import Submission, SyncError, normalize_verdict, number, timestamp, urlpart
+from ..model import (
+    ProblemStatement,
+    Submission,
+    SyncError,
+    normalize_verdict,
+    number,
+    timestamp,
+    urlpart,
+)
+from ..statement import hackerrank_markdown
 from .base import Adapter
 
 
@@ -324,6 +333,23 @@ class HackerRank(Adapter):
         return replace(submission, code=self.code(item or {}))
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url + "/problem",
-                                   ".challenge_problem_statement, .challenge-body-html",
-                                   headers=self.headers)
+        if self.statements_paused:
+            return None
+        path = f"/contests/{urlpart(submission.contest_id)}/challenges/{urlpart(submission.problem_id)}"
+        url = submission.problem_url + "/problem"
+        try:
+            data = self.get(f"/rest{path}", f"{path}/problem")
+        except HTTPError as error:
+            if error.blocked_by or error.status == 429:
+                self.statements_paused = True
+                self.warn_once("statements", f"{error.blocked_by or error}; deferring remaining statement requests")
+                return None
+            if error.status not in (401, 403, 404):
+                raise
+            data = {}
+        model = data.get("model") if isinstance(data, dict) else None
+        html = model.get("body_html") if isinstance(model, dict) else None
+        if isinstance(html, str) and (body := hackerrank_markdown(html, url, model)):
+            return ProblemStatement(body, {"Difficulty": model.get("difficulty_name", ""),
+                                           "Tags": ", ".join(t for t in model.get("topics") or [] if isinstance(t, str))})
+        return self.read_statement(url, ".challenge-body-html, .challenge_problem_statement", headers=self.headers)

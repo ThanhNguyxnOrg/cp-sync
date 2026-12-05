@@ -5,6 +5,7 @@ import string
 import time
 
 from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
+from ..statement import CODEFORCES_MATH
 from .base import Adapter, unique_pages
 
 
@@ -103,6 +104,6 @@ class Codeforces(Adapter):
         return None
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, ".problem-statement", metadata={
+        return self.read_statement(submission.problem_url, ".problem-statement", inline_math=CODEFORCES_MATH, metadata={
             "Time limit": ".problem-statement .time-limit", "Memory limit": ".problem-statement .memory-limit",
         })
