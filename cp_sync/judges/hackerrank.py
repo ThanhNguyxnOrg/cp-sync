@@ -1,7 +1,7 @@
 from dataclasses import replace
-from time import monotonic
+from time import monotonic, sleep
 
-from ..http import HTTPError
+from ..http import MAX_RETRY_AFTER, HTTPError, retryable_status
 from ..model import Submission, SyncError, normalize_verdict, number, timestamp, urlpart
 from .base import Adapter
 
@@ -33,6 +33,8 @@ def safe_scope(item, contest):
 class HackerRank(Adapter):
     base_url = "https://www.hackerrank.com"
     page_size = 100
+    detail_interval = 2.0
+    detail_rate_limit_threshold = 2
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
@@ -47,6 +49,9 @@ class HackerRank(Adapter):
         self.owner = None
         self.page_requests = 0
         self.detail_requests = 0
+        self.detail_rate_limits = 0
+        self.detail_not_before = 0
+        self.details_paused = False
 
     def get(self, path, referer="/", **kwargs):
         return self.http.json(
@@ -201,15 +206,25 @@ class HackerRank(Adapter):
         return None
 
     def detail(self, contest, slug, sid, expected_verdict):
+        if self.details_paused:
+            return None
+        if (delay := self.detail_not_before - monotonic()) > 0:
+            sleep(delay)
+        self.detail_not_before = 0
         path = f"/contests/{urlpart(contest)}/challenges/{urlpart(slug)}/submissions"
         referer = path.removeprefix("/contests/master") if contest == "master" else path
         try:
             self.detail_requests += 1
-            data = self.get(f"/rest{path}/{urlpart(sid)}", referer)
+            data = self.get(f"/rest{path}/{urlpart(sid)}", referer, min_interval=self.detail_interval)
         except HTTPError as error:
+            if retryable_status(error.status):
+                self.defer_detail(sid, error)
+                return None
+            self.detail_rate_limits = 0
             if not error.blocked_by and error.status in (403, 404):
                 return None
             raise
+        self.detail_rate_limits = 0
         item = data.get("model") if isinstance(data, dict) else None
         if not isinstance(item, dict) or not item:
             return self.unexpected_detail(sid, "missing model")
@@ -225,6 +240,18 @@ class HackerRank(Adapter):
         if verdict is not None and submission_verdict(item) != expected_verdict:
             return self.unexpected_detail(sid, "verdict mismatch")
         return item
+
+    def defer_detail(self, sid, error):
+        self.detail_rate_limits = self.detail_rate_limits + 1 if error.status == 429 else 0
+        delay = error.retry_after if error.retry_after is not None else 4
+        self.warn_once(("detail-http", sid),
+                       f"submission {sid} detail unavailable (HTTP {error.status}); will retry next run")
+        if error.blocked_by or self.detail_rate_limits >= self.detail_rate_limit_threshold or delay > MAX_RETRY_AFTER:
+            self.details_paused = True
+            self.warn_once("detail-pause", "pausing remaining detail requests for this run; "
+                           "already fetched submissions can still be archived")
+        else:
+            self.detail_not_before = monotonic() + delay
 
     def unexpected_detail(self, sid, reason):
         self.warn_once(("detail", sid), f"unexpected detail for submission {sid} ({reason}); will retry next run")

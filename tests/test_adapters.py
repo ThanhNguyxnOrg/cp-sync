@@ -407,6 +407,31 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertEqual(sum(call.args == (7,) for call in sleep.call_args_list), 2)
 
+    def test_transport_retries_5xx_with_http_date_then_jitter_and_honors_long_429(self):
+        http = HTTP(interval=0)
+        unavailable = SimpleNamespace(status_code=503, headers={"Retry-After": "Tue, 14 Nov 2023 22:13:30 GMT"})
+        server_error = SimpleNamespace(status_code=500, headers={})
+        limited = SimpleNamespace(status_code=429, headers={"Retry-After": "180"})
+        with patch.object(http.session, "request", side_effect=[unavailable, server_error, limited]) as request, \
+                patch("cp_sync.http.time.time", return_value=1700000000), \
+                patch("cp_sync.http.time.sleep") as sleep, patch("cp_sync.http.uniform", return_value=0.25):
+            with self.assertRaises(HTTPError) as raised:
+                http.json("https://fixture.test/")
+        self.assertEqual((raised.exception.status, raised.exception.retry_after), (429, 180))
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list if call.args[0] > 0], [10, 2.25])
+
+    def test_transport_does_not_retry_before_explicit_delay_exceeding_its_bound(self):
+        http = HTTP(interval=0)
+        limited = SimpleNamespace(status_code=429, headers={"Retry-After": "180"})
+        with patch.object(http.session, "request", return_value=limited) as request, \
+                patch("cp_sync.http.time.sleep") as sleep:
+            with self.assertRaises(HTTPError) as raised:
+                http.json("https://fixture.test/")
+        self.assertEqual(raised.exception.retry_after, 180)
+        request.assert_called_once()
+        sleep.assert_called_once_with(0)
+
     def test_authenticated_adapters_reject_inaccessible_history(self):
         for name, url in [
             ("leetcode", "https://leetcode.com/graphql/"),
@@ -526,6 +551,41 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual([(item.submission_id, item.code) for item in submissions], [("23", None), ("24", "keep")])
         self.assertIn("22 (missing model); will retry next run", log.getvalue())
         self.assertIn("23 (verdict mismatch); will retry next run", log.getvalue())
+        self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_skips_limited_details_then_pauses_without_discarding_cached_source(self):
+        base = "https://www.hackerrank.com/rest/contests/master"
+        item = {"id": 22, "hacker_id": 7, "status": "Accepted", "challenge_slug": "strings",
+                "created_at_epoch": 1700000000, "language": "cpp"}
+        limited = HTTPError("www.hackerrank.com", 429, retry_after=7)
+
+        def detail(sid):
+            def request(url, kwargs):
+                self.assertEqual(url, base + f"/challenges/strings/submissions/{sid}")
+                self.assertEqual(kwargs["min_interval"], 2.0)
+            return request
+
+        adapter = self.adapter("hackerrank", [
+            (base + "/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
+            (base + "/submissions", {"models": [
+                {**item, "id": sid} for sid in range(22, 27)
+            ] + [{**item, "id": 27, "language": None}], "total": 6}),
+            (detail(27), {"model": {"language": "cpp", "code": "cached"}}),
+            (detail(22), limited),
+            (detail(23), {"model": {"code": "recovered"}}),
+            (detail(24), limited),
+            (detail(25), limited),
+        ])
+        with redirect_stdout(io.StringIO()) as log, patch("cp_sync.judges.hackerrank.monotonic", return_value=100), \
+                patch("cp_sync.judges.hackerrank.sleep") as sleep:
+            records = list(adapter.list_submissions())
+            submissions = [adapter.details(record) for record in records]
+        self.assertEqual([(item.submission_id, item.code) for item in submissions], [
+            ("22", None), ("23", "recovered"), ("24", None), ("25", None), ("26", None), ("27", "cached"),
+        ])
+        self.assertEqual([call.args for call in sleep.call_args_list], [(7,), (7,)])
+        self.assertIn("submission 22 detail unavailable (HTTP 429); will retry next run", log.getvalue())
+        self.assertIn("pausing remaining detail requests", log.getvalue())
         self.assertFalse(adapter.http.responses)
 
     def test_hackerrank_bounds_both_scans_of_growing_history(self):
