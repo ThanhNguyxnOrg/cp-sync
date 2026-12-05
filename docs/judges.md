@@ -12,7 +12,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Codeforces, including Gym (`codeforces`) | `CF_HANDLE`: your profile handle | `CF_API_KEY`, `CF_API_SECRET`: [Codeforces API settings](#codeforces) |
 | AtCoder (`atcoder`) | `ATCODER_HANDLE`: your [AtCoder user ID](#atcoder) | None |
 | HackerRank (`hackerrank`) | `HR_USERNAME`: your community username | `HR_COOKIE`: [community session cookie](#hackerrank-experimental) |
-| DMOJ (`dmoj`) | `DMOJ_HANDLE`: your DMOJ username | `DMOJ_COOKIE`: [DMOJ Cookie header value](#dmoj-and-vnoj-vnoj-experimental) |
+| DMOJ (`dmoj`) | `DMOJ_HANDLE`: your DMOJ username | `DMOJ_TOKEN`: [DMOJ API token](#dmoj-and-vnoj-vnoj-experimental), or `DMOJ_COOKIE`: signed-in Cookie header value |
 | VNOJ (`vnoj`) | `VNOJ_HANDLE`: your VNOJ username | `VNOJ_COOKIE`: [VNOJ Cookie header value](#dmoj-and-vnoj-vnoj-experimental) |
 | CSES (`cses`) | `CSES_HANDLE`: the [account name or numeric user ID](#cses-experimental) shown by CSES | `CSES_COOKIE`: [CSES Cookie header value](#cses-experimental) |
 | Aizu Online Judge (`aizu`) | `AIZU_HANDLE`: your [Aizu user ID](#aizu-online-judge) | None |
@@ -31,7 +31,8 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Codeforces | `api_key` → `CF_API_KEY`; `api_secret` → `CF_API_SECRET` | Signed `user.status` lists history without source, then requests source for selected submissions with `includeSources=true`. |
 | AtCoder | None | AtCoder Problems index for history, official public submission pages for code. |
 | HackerRank | `cookie` → `HR_COOKIE` | Undocumented authenticated community REST history and per-submission detail. |
-| DMOJ / VNOJ | `cookie` → `DMOJ_COOKIE` / `VNOJ_COOKIE` | DMOJ API v2 with user/verdict filters and authenticated raw code. |
+| DMOJ | `token` → `DMOJ_TOKEN`; `cookie` → `DMOJ_COOKIE` (fallback) | DMOJ API v2 with user/verdict filters and authenticated raw code. |
+| VNOJ | `cookie` → `VNOJ_COOKIE` | DMOJ-family API v2 and authenticated raw code. |
 | CSES | `cookie` → `CSES_COOKIE` | Undocumented logged-in task and result pages. |
 | Aizu Online Judge | None | Public submission records and public source reviews. |
 | Library Checker | None | Official v3 API for history and public source. |
