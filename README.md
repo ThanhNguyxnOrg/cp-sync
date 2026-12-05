@@ -1,5 +1,9 @@
 # Competitive Programming Sync
 
+<p align="center">
+  <img src=".github/assets/banner.png" alt="cp-sync: archive competitive programming submissions with their original timestamps">
+</p>
+
 Archive your competitive programming submissions on GitHub without leaving a browser extension or computer running. By default only Accepted submissions are eligible. Each archived submission gets its own commit with **both Git timestamps set to the original submission time**. A submission discovered later is appended to the branch with its original date; existing Git history is not rewritten. See [judge setup and coverage](docs/judges.md) before enabling an adapter.
 
 ## Quick start on GitHub
@@ -114,6 +118,8 @@ Set these optional **repository variables** in the copy-paste workflow. If you w
 | `CP_SYNC_SOLUTION_HEADER` | `solution-header` | `false`; use `true` to add problem/submission links, verdict, language, runtime/memory and original date as comments in supported languages. |
 
 For per-judge options, put an optional [advanced config](examples/cp-sync.yml) at `cp-sync.yml` in the archive root, or set the action's `config` input to another path. A non-empty handle input replaces YAML's `handle` or `handle_env` and enables that judge even if YAML marks it disabled. Non-empty credential inputs replace just their matching YAML credential mappings. Empty inputs leave YAML unchanged. The CLI still reads YAML by default.
+
+If you check out the archive into a subdirectory (for example, with `actions/checkout` and `path: archive`), pass `repository-path: archive`. Relative `config` paths and automatic `cp-sync.yml` discovery use that checkout root; pushes go to that checkout's `origin`.
 
 ### YAML configuration reference
 

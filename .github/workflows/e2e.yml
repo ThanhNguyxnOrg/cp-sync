@@ -1,0 +1,72 @@
+name: Live public judge archive
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '40 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Pacific/Honolulu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create isolated archives and fast-forward-only remotes
+        run: |
+          echo "GIT_TRACE=$RUNNER_TEMP/e2e-git.trace" >> "$GITHUB_ENV"
+          for name in accepted best; do
+            remote="$RUNNER_TEMP/$name.git"
+            repo="$GITHUB_WORKSPACE/e2e-$name"
+            git init --bare --initial-branch=main "$remote"
+            git -C "$remote" config receive.denyNonFastForwards true
+            git init --initial-branch=main "$repo"
+            git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -m baseline
+            git -C "$repo" remote add origin "$remote"
+            git -C "$repo" push origin HEAD:refs/heads/main
+          done
+      - name: Archive public Accepted submissions
+        uses: ./
+        with:
+          repository-path: e2e-accepted
+          config: ${{ github.workspace }}/.github/public-e2e.yml
+      - name: Record Accepted HEAD
+        run: echo "ACCEPTED_HEAD=$(git -C e2e-accepted rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Rerun the Accepted archive
+        uses: ./
+        with:
+          repository-path: e2e-accepted
+          config: ${{ github.workspace }}/.github/public-e2e.yml
+      - name: Verify rerun did not change the local or remote history
+        run: |
+          test "$(git -C e2e-accepted rev-parse HEAD)" = "$ACCEPTED_HEAD"
+          test "$(git --git-dir="$RUNNER_TEMP/accepted.git" rev-parse main)" = "$ACCEPTED_HEAD"
+      - name: Backfill non-Accepted submissions
+        uses: ./
+        with:
+          repository-path: e2e-accepted
+          config: ${{ github.workspace }}/.github/public-e2e.yml
+          verdicts: all
+      - name: Archive best Accepted submissions in a fresh repository
+        uses: ./
+        with:
+          repository-path: e2e-best
+          config: ${{ github.workspace }}/.github/public-e2e.yml
+          mode: best
+      - name: Preview Codeforces metadata
+        uses: ./
+        with:
+          repository-path: e2e-best
+          config: ${{ github.workspace }}/.github/codeforces-smoke.yml
+          dry-run: 'true'
+          push: 'false'
+      - name: Verify live archives and print sample commits
+        run: |
+          python .github/verify-public-e2e.py
