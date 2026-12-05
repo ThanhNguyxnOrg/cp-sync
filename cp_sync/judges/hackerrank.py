@@ -1,7 +1,9 @@
+import json
 from dataclasses import replace
-from time import monotonic, sleep
+from random import uniform
+from time import monotonic, sleep, time
 
-from ..http import MAX_RETRY_AFTER, HTTPError, retryable_status
+from ..http import HTTPError, RequestBudgetExceeded, retryable_status
 from ..model import Submission, SyncError, normalize_verdict, number, timestamp, urlpart
 from .base import Adapter
 
@@ -35,8 +37,8 @@ def scope_rejection(item, contest):
 class HackerRank(Adapter):
     base_url = "https://www.hackerrank.com"
     page_size = 100
-    detail_interval = 2.0
-    detail_rate_limit_threshold = 2
+    detail_interval = 4.0
+    detail_recheck_days = 30
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
@@ -53,7 +55,9 @@ class HackerRank(Adapter):
         self.detail_requests = 0
         self.detail_rate_limits = 0
         self.detail_not_before = 0
+        self.detail_deadline = None
         self.details_paused = False
+        self.detail_outcomes = {}
 
     def get(self, path, referer="/", **kwargs):
         return self.http.json(
@@ -136,7 +140,7 @@ class HackerRank(Adapter):
         self.owner = value(profile, "id", "hacker_id", "user_id")
         if self.owner is None or str(returned_name).casefold() != self.handle.casefold():
             raise SyncError("hackerrank: unable to verify the configured account")
-        tracked = 0
+        tracked = cached = 0
         for contest in dict.fromkeys(["master", *self.config.contests]):
             contest_path = f"/rest/contests/{urlpart(contest)}/submissions"
             owned, records = 0, 0
@@ -155,6 +159,9 @@ class HackerRank(Adapter):
                 sid = str(value(item, "id", "submission_id", "submissionId"))
                 if sid in self.skip_submission_ids:
                     tracked += 1
+                    continue
+                if self.cached_outcome(contest, sid):
+                    cached += 1
                     continue
                 verdict = submission_verdict(item)
                 if scope_rejection(item, contest) or not self.config.allows_verdict(verdict):
@@ -197,6 +204,8 @@ class HackerRank(Adapter):
         print(f"hackerrank: history completed in {monotonic() - started:.1f}s: "
               f"{self.page_requests} page requests, {tracked} archived records skipped, "
               f"{self.detail_requests} metadata detail requests")
+        if cached:
+            print(f"hackerrank: skipped {cached} submission(s) with cached detail outcomes")
 
     @staticmethod
     def date(item):
@@ -208,16 +217,26 @@ class HackerRank(Adapter):
         return None
 
     def detail(self, contest, slug, sid, expected_verdict):
-        if self.details_paused:
+        if self.details_paused or self.cached_outcome(contest, sid):
             return None
-        if (delay := self.detail_not_before - monotonic()) > 0:
+        now = monotonic()
+        if self.detail_deadline is None:
+            self.detail_deadline = now + self.config.detail_budget_seconds
+        if max(now, self.detail_not_before) >= self.detail_deadline:
+            self.pause_details("detail time budget exhausted")
+            return None
+        if (delay := self.detail_not_before - now) > 0:
             sleep(delay)
         self.detail_not_before = 0
         path = f"/contests/{urlpart(contest)}/challenges/{urlpart(slug)}/submissions"
         referer = path.removeprefix("/contests/master") if contest == "master" else path
         try:
             self.detail_requests += 1
-            data = self.get(f"/rest{path}/{urlpart(sid)}", referer, min_interval=self.detail_interval)
+            data = self.get(f"/rest{path}/{urlpart(sid)}", referer,
+                            min_interval=self.detail_interval, deadline=self.detail_deadline)
+        except RequestBudgetExceeded:
+            self.pause_details("detail retry or pacing would exceed the time budget")
+            return None
         except HTTPError as error:
             if retryable_status(error.status):
                 self.defer_detail(sid, error)
@@ -240,33 +259,63 @@ class HackerRank(Adapter):
         if detail_id is not None and str(detail_id) != sid:
             return self.unexpected_detail(sid, "ID mismatch")
         if reason := scope_rejection(item, contest):
+            if reason == "custom assessment":
+                self.cache_outcome(contest, sid, reason)
+                return self.unexpected_detail(sid, reason, retry=self.recheck_message())
             return self.unexpected_detail(sid, reason)
         if verdict is not None and submission_verdict(item) != expected_verdict:
             return self.unexpected_detail(sid, "verdict mismatch")
-        if not (code := self.code(item)) or not code.strip():
+        if self.code(item) is None:
+            self.cache_outcome(contest, sid, "missing source")
             self.warn_once(("detail-code", sid),
-                           f"submission {sid} detail did not include source code; will retry next run")
+                           f"submission {sid} detail did not include source code; {self.recheck_message()}")
+        else:
+            self.detail_outcomes.pop(self.outcome_key(contest, sid), None)
         return item
+
+    @staticmethod
+    def outcome_key(contest, sid):
+        return json.dumps([contest.casefold(), sid])
+
+    def cached_outcome(self, contest, sid):
+        row = self.detail_outcomes.get(self.outcome_key(contest, sid))
+        return row is not None and row["recheck_after"] > time()
+
+    def cache_outcome(self, contest, sid, reason):
+        self.detail_outcomes[self.outcome_key(contest, sid)] = {
+            "reason": reason, "recheck_after": int(time()) + self.detail_recheck_days * 86400,
+        }
+
+    def recheck_message(self):
+        return f"will recheck in {self.detail_recheck_days} days"
 
     def defer_detail(self, sid, error):
         self.detail_rate_limits = self.detail_rate_limits + 1 if error.status == 429 else 0
-        delay = error.retry_after if error.retry_after is not None else 4
+        if error.status == 429:
+            self.detail_interval = min(15.0, self.detail_interval * 1.5)
+        delay = max(error.retry_after or 0, 15 * 2 ** min(max(0, self.detail_rate_limits - 1), 3) + uniform(0, 1))
         self.warn_once(("detail-http", sid),
                        f"submission {sid} detail unavailable (HTTP {error.status}); will retry next run")
-        if error.blocked_by or self.detail_rate_limits >= self.detail_rate_limit_threshold or delay > MAX_RETRY_AFTER:
-            self.details_paused = True
-            self.warn_once("detail-pause", "pausing remaining detail requests for this run; "
-                           "already fetched submissions can still be archived")
+        now = monotonic()
+        if error.blocked_by:
+            self.pause_details(error.blocked_by)
+        elif delay >= self.detail_deadline - now:
+            self.pause_details("detail cooldown would exceed the time budget")
         else:
-            self.detail_not_before = monotonic() + delay
+            self.detail_not_before = now + delay
 
-    def unexpected_detail(self, sid, reason):
-        self.warn_once(("detail", sid), f"unexpected detail for submission {sid} ({reason}); will retry next run")
+    def pause_details(self, reason):
+        self.details_paused = True
+        self.warn_once("detail-pause", f"pausing remaining detail requests for this run ({reason}); "
+                       "already fetched submissions can still be archived")
+
+    def unexpected_detail(self, sid, reason, retry="will retry next run"):
+        self.warn_once(("detail", sid), f"unexpected detail for submission {sid} ({reason}); {retry}")
 
     @staticmethod
     def code(item):
-        code = value(item, "code", "source_code", "source", "solution", "answer", "raw_code")
-        return code if isinstance(code, str) else None
+        return next((code for key in ("code", "source_code", "source", "solution", "answer", "raw_code")
+                     if isinstance(code := item.get(key), str) and code.strip()), None)
 
     def details(self, submission):
         if submission.code:

@@ -134,7 +134,13 @@ def select(submissions, judge, entries, existing_ids):
 def load_state(text):
     try:
         state = json.loads(text)
-        if state["version"] == 1 and isinstance(state["archives"], dict):
+        outcomes = state.get("hackerrank_outcomes", {}) if isinstance(state, dict) else None
+        if (state["version"] == 1 and isinstance(state["archives"], dict)
+                and isinstance(outcomes, dict)
+                and all(isinstance(rows, dict) and all(
+                    isinstance(row, dict) and type(row.get("recheck_after")) is int
+                    for row in rows.values()
+                ) for rows in outcomes.values())):
             return state
     except (ValueError, KeyError, TypeError):
         pass
@@ -230,6 +236,17 @@ def run(git, config, *, dry_run=False, adapters=None):
     if stats == state_path:
         raise SyncError("state_file and stats_readme must be distinct")
     state, restore_state = read_checkpoint(git, state_path)
+    outcomes = state.get("hackerrank_outcomes", {})
+    saved_outcomes = json.dumps(outcomes, sort_keys=True)
+
+    def refresh_outcomes():
+        active = {key: rows for key, rows in outcomes.items() if rows}
+        if active:
+            state["hackerrank_outcomes"] = active
+        else:
+            state.pop("hackerrank_outcomes", None)
+        return json.dumps(active, sort_keys=True)
+
     tracked = set(git.run("ls-files", "-z").rstrip("\0").split("\0"))
     managed_paths = {entry["path"] for archive in state["archives"].values() for entry in archive.values()}
     existing_folders = {Path(path).parent.as_posix() for path in tracked | managed_paths}
@@ -248,6 +265,9 @@ def run(git, config, *, dry_run=False, adapters=None):
             warn_judge_failure(failures, judge, "setup", error)
             continue
         archive_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), judge.mode])
+        if hasattr(adapter, "detail_outcomes"):
+            account_key = json.dumps([adapter.base, judge.handle.casefold()])
+            adapter.detail_outcomes = outcomes.setdefault(account_key, {})
         entries = state["archives"].setdefault(archive_key, {})
         for row in entries.values():
             parent = Path(row["path"]).parent
@@ -388,6 +408,7 @@ def run(git, config, *, dry_run=False, adapters=None):
             entries[slot]["problem_id"] = fields["problem_id"]
             problem_folders[folder_key] = fields["problem_folder"]
         write(solution, solution_text(item, judge.solution_header))
+        saved_outcomes = refresh_outcomes()
         write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
         if stats:
             write_stats(stats, state)
@@ -400,13 +421,22 @@ def run(git, config, *, dry_run=False, adapters=None):
               f"legacy problem IDs {lookup_times[name, 'legacy']:.1f}s ({legacy_skips[name]} legacy paths skipped), "
               f"source {lookup_times[name, 'source']:.1f}s ({lookup_counts[name, 'source']} lookups), "
               f"statements {lookup_times[name, 'statement']:.1f}s ({lookup_counts[name, 'statement']} lookups)")
-    if restore_state and not writes:
+    changed_outcomes = refresh_outcomes() != saved_outcomes
+    if (restore_state and not writes) or changed_outcomes:
         if dry_run:
-            print(f"Would restore archive checkpoint {config.state_file} from Git history")
+            if restore_state:
+                print(f"Would restore archive checkpoint {config.state_file} from Git history")
+            if changed_outcomes:
+                print(f"Would update HackerRank detail outcomes in {config.state_file}")
         else:
             write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
-            git.commit("Restore cp-sync archive checkpoint", [config.state_file], datetime.now(UTC), config)
-            print(f"Restored archive checkpoint {config.state_file} from Git history")
+            restoring = restore_state and not writes
+            subject = "Restore cp-sync archive checkpoint" if restoring else "Update HackerRank detail outcomes"
+            git.commit(subject, [config.state_file], datetime.now(UTC), config)
+            if restoring:
+                print(f"Restored archive checkpoint {config.state_file} from Git history")
+            if changed_outcomes:
+                print(f"Updated HackerRank detail outcomes in {config.state_file}")
     print(f"{'Would archive' if dry_run else 'Archived'} {sum(counts.values())} submission(s)")
     if failures and config.fail_on_judge_error:
         raise JudgeSyncError(f"judge synchronization failed: {', '.join(sorted(failures))}")

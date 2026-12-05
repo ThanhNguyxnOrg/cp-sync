@@ -12,6 +12,7 @@ from cp_sync.cli import main
 from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
+from cp_sync.judges.hackerrank import HackerRank
 from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
 from cp_sync.presentation import submission_summary
 
@@ -388,6 +389,58 @@ class EngineTests(unittest.TestCase):
         self.assertFalse((self.work / "platforms/aizu/problem/2.cpp").exists())
         self.assertEqual(self.git.run("rev-parse", "HEAD").split()[0],
                          self.git.run("ls-remote", "origin", "refs/heads/main").split()[0])
+
+    def test_hackerrank_outcomes_persist_expire_and_recover_with_deleted_solutions(self):
+        config_file = self.root / "settings.yml"
+        config_file.write_text("judges: {hackerrank: {handle: alice, mode: all-accepted, "
+                               "write_statement: false, detail_budget_seconds: 900}}")
+        config = load(config_file)
+        self.assertEqual(config.judges[0].detail_budget_seconds, 900)
+        checkpoint = self.work / config.state_file
+        rows = [{"id": sid, "hacker_id": 7, "status": "Accepted", "challenge_slug": "strings",
+                 "created_at_epoch": 1700000000 + sid, "language": "cpp"} for sid in (3, 2, 1)]
+
+        def execute(responses, now=1700000100, **kwargs):
+            with patch.dict(os.environ, {"HR_COOKIE": "fixture"}):
+                adapter = HackerRank(config.judges[0])
+            calls = []
+
+            def get(path, *args, **kwargs):
+                if path.endswith("/profile"):
+                    return {"model": {"username": "alice", "id": 7}}
+                if path.endswith("/submissions"):
+                    return {"models": rows, "total": len(rows)}
+                sid = int(path.rsplit("/", 1)[-1])
+                calls.append(sid)
+                return {"model": responses[sid]}
+
+            with (patch.object(adapter, "get", side_effect=get),
+                  patch("cp_sync.judges.hackerrank.time", return_value=now)):
+                run(self.git, config, adapters={"hackerrank": lambda _: adapter}, **kwargs)
+            return calls
+
+        terminal = {1: {"custom": True}, 2: {"id": 2}}
+        rows.pop(0)
+        self.assertEqual(execute(terminal, dry_run=True), [1, 2])
+        self.assertFalse(checkpoint.exists())
+        self.assertEqual(execute(terminal), [1, 2])
+        self.assertEqual(self.git.run("show", "-s", "--format=%s").strip(), "Update HackerRank detail outcomes")
+        self.assertEqual(self.git.run("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").strip(),
+                         config.state_file)
+        self.assertEqual(execute({}), [])
+        rows.append(rows[0] | {"id": 3, "created_at_epoch": 1700000003})
+        self.assertEqual(execute({3: {"code": "old solution"}}), [3])
+        checkpoint_bytes = checkpoint.read_bytes()
+        self.git.run("rm", config.state_file, "platforms/hackerrank/master/strings/3.cpp")
+        self.git.run("commit", "-m", "Delete solution and checkpoint")
+        self.assertEqual(execute({}), [])
+        self.assertEqual(checkpoint.read_bytes(), checkpoint_bytes)
+        self.assertFalse((self.work / "platforms/hackerrank/master/strings/3.cpp").exists())
+        self.assertEqual(self.git.run("show", "-s", "--format=%s").strip(), "Restore cp-sync archive checkpoint")
+        self.assertEqual(execute({1: {"custom": True}, 2: {"code": "newly available"}},
+                                 now=1700000100 + 30 * 86400), [1, 2])
+        outcomes = next(iter(json.loads(checkpoint.read_text())["hackerrank_outcomes"].values()))
+        self.assertEqual([row["reason"] for row in outcomes.values()], ["custom assessment"])
 
     def test_cli_isolates_judge_failures_and_pushes_even_in_strict_mode(self):
         class BrokenHistory(FixtureAdapter):

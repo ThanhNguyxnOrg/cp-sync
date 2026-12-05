@@ -19,13 +19,17 @@ class HTTPError(SyncError):
         self.retry_after = retry_after
 
 
+class RequestBudgetExceeded(SyncError):
+    pass
+
+
 def retry_after_seconds(value):
     value = value.strip()
     if value.isascii() and value.isdecimal():
         try:
             return int(value)
         except ValueError:
-            return MAX_RETRY_AFTER + 1
+            return float("inf")
     try:
         date = parsedate_to_datetime(value)
         if date.tzinfo is None:
@@ -56,14 +60,23 @@ class HTTP:
         self.interval = interval
         self.last = 0.0
 
-    def request(self, method, url, *, min_interval=0, **kwargs):
+    def request(self, method, url, *, min_interval=0, deadline=None, **kwargs):
         host = urlsplit(url).hostname
+
+        def wait(delay):
+            if deadline is not None and delay >= deadline - time.monotonic():
+                raise RequestBudgetExceeded(f"{host}: request time budget exhausted")
+            time.sleep(delay)
+
         for attempt in range(3):
-            time.sleep(max(0, self.last + max(self.interval, min_interval) - time.monotonic()))
+            wait(max(0, self.last + max(self.interval, min_interval) - time.monotonic()))
             self.last = time.monotonic()
+            timeout = 35 if deadline is None else min(35, deadline - self.last)
+            if timeout <= 0:
+                raise RequestBudgetExceeded(f"{host}: request time budget exhausted")
             try:
                 response = self.session.request(
-                    method, url, timeout=35, allow_redirects=False, **kwargs
+                    method, url, timeout=timeout, allow_redirects=False, **kwargs
                 )
             except requests.RequestException:
                 if attempt == 2:
@@ -76,12 +89,12 @@ class HTTP:
                 if not retryable_status(response.status_code):
                     raise HTTPError(host, response.status_code)
                 retry = retry_after_seconds(response.headers.get("Retry-After", ""))
-                if attempt == 2 or (retry is not None and retry > MAX_RETRY_AFTER):
+                if attempt == 2 or (deadline is None and retry is not None and retry > MAX_RETRY_AFTER):
                     raise HTTPError(host, response.status_code, retry_after=retry)
                 if retry is not None:
-                    time.sleep(retry)
+                    wait(retry)
                     continue
-            time.sleep(2 ** attempt + uniform(0, 1))
+            wait(2 ** attempt + uniform(0, 1))
 
     def json(self, url, **kwargs):
         method = "POST" if "json" in kwargs else "GET"
