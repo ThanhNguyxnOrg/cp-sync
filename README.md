@@ -9,8 +9,7 @@ Archive your competitive programming submissions on GitHub without leaving a bro
 ## Usage
 
 1. Copy this workflow to `.github/workflows/cp-sync.yml` in your archive repository. No separate config file is needed.
-2. Keep only the judges you use. Add inputs for any other judge from the [input reference](#judge-input-reference), and create the matching variables and secrets in **Settings → Secrets and variables → Actions**.
-3. To preview before writing, add `dry-run: 'true'` under `with:` and run the workflow manually from the **Actions** tab. Check the log, then remove `dry-run` when ready.
+2. Keep only the judges you use. Add inputs for any other judge from the [input reference](#judge-input-reference), then follow [Setup](#setup) to collect and test your credentials.
 
 ```yaml
 name: Sync competitive programming submissions
@@ -43,6 +42,13 @@ jobs:
 ```
 
 Download [`examples/sync.yml`](examples/sync.yml) for this minimal setup or [`examples/sync-all-judges.yml`](examples/sync-all-judges.yml) for a template with every judge, optional repository variables, a manual preview switch, and serialized runs. The examples pin `@v1.0.0`; use `@v1` to follow future compatible minor and patch releases when the maintainers move that tag.
+
+## Setup
+
+1. Follow the [judge-by-judge instructions](docs/judges.md#repository-variables-and-secrets) to find your handle and collect any required cookies, API keys, token, or password. Test with one judge first.
+2. In the **archive repository**, go to **Settings → Secrets and variables → Actions**. Under **Variables → New repository variable**, save the exact handle name from the table. Under **Secrets → New repository secret**, save each credential separately. Do not put credential values in the workflow, a repository variable, or a screenshot.
+3. With the minimal example, add `dry-run: 'true'` under the action's `with:` and commit the workflow to the default branch. Go to **Actions → Sync competitive programming submissions → Run workflow**, choose your archive branch, then open **Competitive Programming Sync** in the job log. With the all-judges example, select **Preview without committing** instead.
+4. Look for `Would archive platforms/<judge>/...` for a submission you recognize. A green check or a zero count alone does not verify that judge. See [first-run checks and troubleshooting](docs/judges.md#verify-a-first-run) before removing the dry-run input or unchecking the preview box to enable writes.
 
 ### Schedule and timestamps
 

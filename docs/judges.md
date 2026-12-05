@@ -1,6 +1,6 @@
 # Judge setup and coverage
 
-Use your **own account** and a session you already have. Copy values in the browser's developer tools directly into **Settings → Secrets and variables → Actions → New repository secret**. Do not paste them into a terminal command, a chat, or version control. Keep credentials limited to the HTTPS judge origin, and refresh an expired session in your browser. The tool does not log raw HTTP responses or secret values.
+Only use credentials for **your own account**. Session cookies can act as your account while valid. Do not paste credentials into a terminal command, a chat, a screenshot, or version control. Keep them limited to the HTTPS judge origin and store them only as Actions secrets.
 
 ## Repository variables and secrets
 
@@ -43,23 +43,25 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 
 ### Collecting and refreshing browser credentials
 
-Create values under **Settings → Secrets and variables → Actions → Secrets → New repository secret** in the archive repository. Use the **Variables** tab for handles. Never paste credentials into YAML, commit them, or share browser screenshots that include them.
+In the archive repository, go to **Settings → Secrets and variables → Actions**. Under **Variables**, choose **New repository variable**, enter the exact name from the table and the handle, then choose **Add variable**. Under **Secrets**, choose **New repository secret**, enter the exact secret name and credential, then choose **Add secret**. To rotate a credential, edit its existing secret and run another preview.
 
-For a guide that asks for a **Cookie header value**, stay signed in to the named judge, open DevTools → **Network**, reload the linked page, and select its authenticated request to the judge's own hostname. Under **Headers → Request Headers**, copy the value after `Cookie:` (the semicolon-separated `name=value` pairs), not the header name, a `Set-Cookie` response, or cookies for a different host. The HackerRank single-cookie option below is the exception.
+1. Sign in to the judge in Chrome or Firefox. Open DevTools with **Inspect** from the page context menu.
+2. **For a named cookie:** in Chrome, select **Application → Storage → Cookies**; in Firefox, select **Storage → Cookies**. Select the judge's exact HTTPS domain. Search for the cookie name and copy only its **Value**, not the name or the whole row. Do not use `document.cookie`: it omits HttpOnly cookies.
+3. **For a Cookie header value:** select **Network**, reload the authenticated page named in the judge's instructions, and open its request to that same judge hostname. Under **Headers → Request Headers**, copy only the value after `Cookie:` (the semicolon-separated `name=value` pairs). Do not copy `Cookie:` itself, a `Set-Cookie` response, or cookies for a different host. If no Cookie header appears, select a request for the signed-in page rather than an asset or a redirect. DMOJ, VNOJ, CSES, and CodeChef accept the full header value; the adapter does not specify a single cookie name for those sites.
 
-Browser sessions can expire or be revoked, and their lifetime depends on the judge and account. If preview reports an authentication error or cannot see submissions that the same signed-in account can see, verify the handle and then sign in again and replace the repository secret. Replace LeetCode's two values together from the same session. Do not attempt to bypass an access challenge: a valid credential does not make a blocked runner or a private submission accessible.
+Sessions, tokens, and API keys can expire or be revoked; there is no shared expiry interval. If authentication stops working, verify the handle, then obtain a fresh credential for the same account. Replace both LeetCode values or both Codeforces key values together. Update Timus and SPOJ secrets if you change the corresponding account password. If a credential was exposed, revoke it or invalidate the session at the judge first, then replace it in GitHub. Do not attempt to bypass a judge's access challenge.
 
 ### LeetCode
 
-1. Sign in at [leetcode.com](https://leetcode.com/). In DevTools, open **Application/Storage → Cookies** for that site.
-2. Copy the value of `LEETCODE_SESSION` to its namesake secret. Copy the value of `csrftoken` to `LEETCODE_CSRF_TOKEN`. Do not include the cookie names in either secret.
-3. Set `LEETCODE_HANDLE` to your LeetCode username, not your display name. The action checks the login before it reads history. Private/locked source that cannot be retrieved remains unarchived.
+1. Sign in at [leetcode.com](https://leetcode.com/). Open your profile from the account menu and put the URL's username, not the display name, in `LEETCODE_HANDLE`.
+2. Use the [named-cookie steps](#collecting-and-refreshing-browser-credentials) for `https://leetcode.com`. Copy the value of `LEETCODE_SESSION` to its namesake secret, and the value of `csrftoken` to `LEETCODE_CSRF_TOKEN`. Both must come from the same signed-in browser session.
+3. The action checks that the session belongs to `LEETCODE_HANDLE` before it reads history. Private or locked source that cannot be retrieved remains unarchived.
 
 The adapter follows the [original Action's GraphQL flow](https://github.com/joshcai/leetcode-sync) without requiring the workflow to force-update the branch. LeetCode Global is the supported origin; the schema of other deployments is not covered.
 
 ### Codeforces
 
-1. At [Codeforces API settings](https://codeforces.com/settings/api), create a key while signed in as the account to archive.
+1. Sign in to Codeforces and open your profile; `CF_HANDLE` is the name in `/profile/<handle>`. Open [API settings](https://codeforces.com/settings/api) on that account and choose **Add API key** (complete any confirmation the site prompts for).
 2. Save the displayed key and secret as `CF_API_KEY` and `CF_API_SECRET`; set `CF_HANDLE` to that account's handle. If you revoke or lose the key, create a new pair and replace both secrets.
 3. The [Codeforces signature](https://codeforces.com/apiHelp) is generated for each request. The importer only accepts submissions owned by the handle and defers contests whose public contest metadata is not finished. It will not substitute a public code scrape if the authorized source is not present.
 
@@ -69,23 +71,23 @@ For a metadata-only preview without credentials, use `public_only: true` with dr
 
 ### AtCoder
 
-Set `handle` to your AtCoder user ID. No token is required for public submissions. The [AtCoder Problems API](https://github.com/kenkoooo/AtCoderProblems/blob/master/doc/api.md) is unofficial and can lag behind AtCoder. The adapter paces its requests and uses one-second cursor overlap to avoid dropping rows at page boundaries. It reads code from the official submission page when publicly visible. Requests blocked by the judge or unavailable during an active contest aren't bypassed; code remains pending for later runs.
+Open your [AtCoder](https://atcoder.jp/) profile and put the user ID from `/users/<id>` in `ATCODER_HANDLE`. No secret is required. The [AtCoder Problems API](https://github.com/kenkoooo/AtCoderProblems/blob/master/doc/api.md) is unofficial and can lag behind AtCoder. The adapter paces its requests and uses one-second cursor overlap to avoid dropping rows at page boundaries. It reads code from the official submission page when publicly visible. Requests blocked by the judge or unavailable during an active contest aren't bypassed; code remains pending for later runs.
 
 Observed source-page HTTP 403 responses came from CloudFront (`Server: CloudFront`, `X-Cache: Error from cloudfront`); a public task page worked at the same time. This confirms an edge block on the tested source pages, not that it depends on IP alone. A recognized edge block or persistent rate limit pauses source lookups for the rest of that run. Other judges continue. A plain 403 skips only that submission. No blocked submission is marked archived.
 
 ### HackerRank (experimental)
 
 1. Sign in at [hackerrank.com](https://www.hackerrank.com/) and visit [your community submission history](https://www.hackerrank.com/submissions/all). This adapter does not archive company assessments.
-2. In DevTools, use **Application/Storage → Cookies** to copy the `_hrank_session` value or **Network → Request Headers** to copy the whole Cookie header **value** into `HR_COOKIE`. This HttpOnly cookie is not available from `document.cookie`.
-3. Set `HR_USERNAME` to your username. Practice is included; optionally name other contests with `contests: [projecteuler]`. If the endpoint returns 403/404 for an optional contest, that scope is skipped with a warning.
+2. Use the [named-cookie steps](#collecting-and-refreshing-browser-credentials) for `https://www.hackerrank.com`: copy the value of `_hrank_session` into `HR_COOKIE`. Alternatively, use the Network steps from the same guide and copy the whole Cookie header value, which must include `_hrank_session=`.
+3. Set `HR_USERNAME` to the username on your community profile, not the display name. Practice is included; optionally name other contests with `contests: [projecteuler]`. If the endpoint returns 403/404 for an optional contest, that scope is skipped with a warning.
 4. Dry-run first and confirm the listed paths match your submissions. If submissions appear in the browser but the run fails on the history feed or reports missing code, refresh the cookie and try again.
 
 The [observed community REST endpoints](https://github.com/muhammadali382/hackersync/blob/main/docs/hackerrank-api-notes.md) are not an official API. The adapter verifies account ownership, rejects mismatched details/assessments, validates pagination, and treats an unexpectedly empty history as a session/feed problem. It does not use solved challenge summaries as submissions or invent timestamps for incomplete records.
 
 ### DMOJ and VNOJ (VNOJ experimental)
 
-1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/) and open a result whose source you can view. In DevTools **Network**, copy the Cookie header **value** for a request to that judge.
-2. Put the value in `DMOJ_COOKIE` or `VNOJ_COOKIE` and set `DMOJ_HANDLE` or `VNOJ_HANDLE`. For a trusted compatible instance, set `base_url: https://your-judge.example` and use a separate same-origin cookie.
+1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/). Open your profile and use the username in the link (not the display name) for `DMOJ_HANDLE` or `VNOJ_HANDLE`.
+2. Open your own submission with viewable source. Follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials), selecting the request on `dmoj.ca` for `DMOJ_COOKIE` or on `oj.vnoi.info` for `VNOJ_COOKIE`. Do not reuse cookies across the two sites. For a trusted compatible instance, set `base_url: https://your-judge.example` and use a separate same-origin cookie.
 
 The [DMOJ server implementation](https://github.com/DMOJ/online-judge) exposes `/api/v2/submissions` and `/src/<id>/raw`, with source visibility subject to the site's access rules. Compatible instances can differ in pagination, visibility, or access from GitHub runners.
 
@@ -93,21 +95,21 @@ VNOJ returned HTTP 403 and `CF-Mitigated: challenge` for both its API and home p
 
 ### CSES (experimental)
 
-1. Sign in at [CSES](https://cses.fi/) and open its Problem Set. In DevTools **Network**, copy the Cookie header **value** to `CSES_COOKIE`.
-2. Set `CSES_HANDLE` to the account name shown in the header, or to the numeric ID in your account URL (quote the ID if using YAML). If a result's displayed submission time does not contain a UTC offset, match `timezone` to the display.
+1. Sign in at [CSES](https://cses.fi/) and open the [Problem Set](https://cses.fi/problemset/). Follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials) for `cses.fi` and save the header value as `CSES_COOKIE`.
+2. Click the account link in the page header. Set `CSES_HANDLE` to the link's account name or the numeric ID from `/user/<id>` (quote the ID if using YAML). If a result's displayed submission time does not contain a UTC offset, match `timezone` to the display.
 3. Start with a dry run. CSES exposes no official bulk history API: the adapter visits solved task pages and reads the linked verdict, timestamp, language and code from individual result pages. Only results exposed in those pages can be imported. This method is slower and sensitive to markup changes.
 
 ### Aizu Online Judge
 
-Use `aizu` and set `handle` to your Aizu user ID. The [official API](https://onlinejudge.u-aizu.ac.jp/api-docs) exposes zero-based pages at `/api/submission_records/users/<handle>` and review details at `/api/reviews/<judgeId>`. Only accepted records owned by that user and source with a public review policy are archived. The source can be unavailable even if the result is public. Timestamps come from the API's submission timestamp in milliseconds.
+Open your [Aizu](https://onlinejudge.u-aizu.ac.jp/) account profile or one of your submission records and put the submitting user ID in `AIZU_HANDLE`, not the numeric submission ID. No secret is required. The [official API](https://onlinejudge.u-aizu.ac.jp/api-docs) exposes zero-based pages at `/api/submission_records/users/<handle>` and review details at `/api/reviews/<judgeId>`. The adapter archives records owned by that user that match your verdict filter and have a public source review. The source can be unavailable even if the result is public. Timestamps come from the API's submission timestamp in milliseconds.
 
 ### Library Checker
 
-Use `library-checker` and set `handle` to your exact username on [Library Checker](https://judge.yosupo.jp/). The [official v3 API](https://judge.yosupo.jp/api/swagger/index.html) lists accepted submissions filtered by username with offset pagination. The adapter checks the detail's submission ID, owner, problem and verdict before archiving public source. It uses the original `submission_time`.
+Open your user page on [Library Checker](https://judge.yosupo.jp/) and put the username from `/user/<username>` in `LIBRARY_CHECKER_HANDLE`. No secret is required. The [official v3 API](https://judge.yosupo.jp/api/swagger/index.html) lists submissions filtered by username with offset pagination. The adapter checks the detail's submission ID, owner, problem and verdict before archiving public source. It uses the original `submission_time`.
 
 ### yukicoder (experimental)
 
-Use `yukicoder` and set `handle` to the quoted numeric ID from your `/users/<id>` profile URL, not your display name. The adapter reads your [public submissions listing](https://yukicoder.me/submissions), paginates the `submitter` filter, and downloads source only from the judge's public raw source route. This uses website markup rather than the [documented API](https://yukicoder.me/wiki/api), so markup changes can require an adapter update. Unless a timestamp contains an explicit offset, it is interpreted as Japan Standard Time. Result visibility can vary by submission.
+Open your profile on [yukicoder](https://yukicoder.me/) and put the numeric ID from `/users/<id>` in `YUKICODER_HANDLE` (not your display name). No secret is required. The adapter reads your [public submissions listing](https://yukicoder.me/submissions), paginates the `submitter` filter, and downloads source only from the judge's public raw source route. This uses website markup rather than the [documented API](https://yukicoder.me/wiki/api), so markup changes can require an adapter update. Unless a timestamp contains an explicit offset, it is interpreted as Japan Standard Time. Result visibility can vary by submission.
 
 For Aizu, Library Checker and yukicoder, an authentication/access error or persistent rate limit on history defers the whole judge rather than using partial history. A challenge or persistent rate limit on source defers remaining source requests for that judge; an individual unavailable source remains pending. Aizu's public English description can be missing for some tasks. Library Checker reads the same [versioned statement as the frontend](https://github.com/yosupo06/library-checker-frontend), and yukicoder uses the statement displayed on the task page.
 
@@ -125,11 +127,28 @@ Confirm that you can sign in at [SPOJ](https://www.spoj.com/) with your SPOJ use
 
 ### CodeChef (experimental)
 
-Sign in at [CodeChef](https://www.codechef.com/), open one of your accepted submissions, and copy the Cookie header **value** for the same origin to `CODECHEF_COOKIE`. Set `CODECHEF_HANDLE` to your username. The adapter follows account-scoped status links in the solved-problems section, reads accepted rows with original timestamps, and requests `viewplaintext` for those IDs. It follows the [community history scraper](https://github.com/th3c0d3br34ker/submissions-scraper-selenium) and [CodeSync plaintext source flow](https://github.com/rithikg24/CodeSync). Only submissions reachable from the rendered profile links are covered; the adapter does not infer dates from solved summaries. Refresh the session if the site denies access.
+Sign in at [CodeChef](https://www.codechef.com/) and put the username from `/users/<username>` in `CODECHEF_HANDLE`. Open one of your accepted submissions and follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials) for `www.codechef.com`; save the value as `CODECHEF_COOKIE`. The adapter follows account-scoped status links in the solved-problems section, reads rows with original timestamps, and requests `viewplaintext` for those IDs. It follows the [community history scraper](https://github.com/th3c0d3br34ker/submissions-scraper-selenium) and [CodeSync plaintext source flow](https://github.com/rithikg24/CodeSync). Only submissions reachable from the rendered profile links are covered; the adapter does not infer dates from solved summaries. Refresh the session if the site denies access.
 
 For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. Problem statements are best effort: access controls or markup changes on these sites can prevent copying them.
 
 The `verdicts` filter applies only to completed submissions exposed by the judge's history and source routes. In particular, CodeChef covers only problems linked by its profile, CSES only results linked by its task pages, and public judges may hide the source of failed attempts.
+
+## Verify a first run
+
+1. Enable just one judge and pick a known Accepted submission whose code you can view. A fresh test archive is useful because already archived submissions will not appear again.
+2. Use **Actions → Sync competitive programming submissions → Run workflow** with preview enabled (see [Setup](../README.md#setup)). Expand **Competitive Programming Sync** in the job log.
+3. Find a `Would archive platforms/<judge>/...` line and check that the path matches your known submission. For a judge that requires credentials, previewing source-dependent output is evidence the configured flow fetched code for that submission. Codeforces `Would archive public metadata ... (source not requested)` does **not** verify the signed API or source access. Preview does not fetch statements, commit, or test push permissions.
+4. Repeat for other judges before enabling them together. Then run once without preview on your chosen archive branch and inspect the commit and statement file (if available).
+
+| What you see | What to check |
+| --- | --- |
+| No judge configured or a missing credential | Check the action input is present under `with:`, the handle exists in **Variables**, and the exact credential name exists in **Secrets** in the archive repository. An empty handle usually leaves the judge disabled. |
+| LeetCode session/CSRF error, HackerRank empty history, or CSES account mismatch | Confirm the variable matches the signed-in account. Recapture the named cookie(s) or header from the correct hostname; replace both LeetCode values from the same session. |
+| Codeforces API failure or metadata but no source | Verify the handle and both values against the account's API settings. Try an owned submission from a finished contest; the API may omit source. |
+| Kattis script login rejected; Timus raw source unavailable; SPOJ login did not establish a session | Recheck the Kattis `[user]` token and username, the Timus numeric JUDGE_ID and password, or the SPOJ username and site password. Confirm the same submission has viewable code in the browser. |
+| DMOJ/VNOJ/CodeChef source denied, `HTTP 403`, an edge challenge, or `HTTP 429` | Confirm signed-in browser access first. Refresh an expired session if needed. For a runner challenge or rate limit, retry later; do not bypass it. Some judges or submissions may remain unavailable. |
+| `Would archive 0 submission(s)` or `source unavailable` | Check warnings, account, verdict/mode/language filters, `since`, visibility, and whether state already includes the submission. A green job or an empty result alone does not verify credentials. |
+| Preview works but push fails | Keep `permissions: contents: write` and a real branch checkout. Check branch protection and repository policy; try an authorized dedicated archive branch. |
 
 ## Other judges assessed
 
