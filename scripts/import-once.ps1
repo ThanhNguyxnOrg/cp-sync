@@ -5,8 +5,9 @@
 .DESCRIPTION
   Installs cp-sync with the optional browser extra, clones (or updates) your archive repository, opens a
   browser window per judge so you can sign in yourself, previews the import, then archives every accepted
-  submission (one best solution per problem with a README statement) as commits dated at submission time,
-  and pushes them. Nothing is scheduled; run it again later to pick up new submissions.
+  submission (one best solution per problem with a README statement) as commits dated at submission time.
+  After confirmation, it pushes an import branch and opens a pull request or prints a link to open one.
+  Nothing is scheduled; run it again later to pick up new submissions.
 
   Your sign-in stays in a dedicated browser profile under %LOCALAPPDATA%\cp-sync\profiles. No cookie or
   password is copied anywhere. cp-sync does not solve or bypass access challenges: if a judge answers with
@@ -37,6 +38,33 @@ function Confirm([string]$Question) {
     (Read-Host "$Question [y/N]").Trim().ToLower() -in @("y", "yes")
 }
 
+function Get-ImportCompareUrl([string]$Archive, [string]$Branch, [string]$ImportBranch) {
+    $Base = [uri]::EscapeDataString($Branch)
+    "https://github.com/$Archive/compare/$Base...${ImportBranch}?expand=1"
+}
+
+function Publish-Import([string]$Archive, [string]$Branch, [string]$ImportBranch) {
+    Step "Publishing $ImportBranch for review"
+    & git fetch origin $Branch; Check "git fetch"
+    & git rebase --committer-date-is-author-date "origin/$Branch"; Check "git rebase"
+    & git push -u origin "HEAD:refs/heads/$ImportBranch"; Check "git push"
+
+    if (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue) {
+        try {
+            & gh auth status --hostname github.com *> $null
+            if ($LASTEXITCODE -eq 0) {
+                & gh pr create --repo $Archive --base $Branch --head $ImportBranch `
+                    --title "Import SPOJ/VNOJ submissions" `
+                    --body "One-time cp-sync import. Review the archived solutions, statements, and submission timestamps before merging."
+                if ($LASTEXITCODE -eq 0) { return }
+            }
+        } catch {
+            Write-Warning "GitHub CLI could not open the pull request."
+        }
+    }
+    Write-Host "Open a pull request: $(Get-ImportCompareUrl $Archive $Branch $ImportBranch)"
+}
+
 $Judges = [ordered]@{}
 if ($SpojHandle) { $Judges["spoj"] = @{ Handle = $SpojHandle; Login = "https://www.spoj.com/login/" } }
 if ($VnojHandle) { $Judges["vnoj"] = @{ Handle = $VnojHandle; Login = "https://oj.vnoi.info/accounts/login/" } }
@@ -65,8 +93,9 @@ if ((git remote get-url origin) -notmatch "[:/]$([regex]::Escape($Archive))(\.gi
     throw "$Directory exists but its origin is not $Archive. Pass -Directory with another path."
 }
 if (git status --porcelain) { throw "$Directory has uncommitted changes. Commit or stash them first." }
-& git switch $Branch; Check "git switch"
-& git pull --rebase origin $Branch; Check "git pull"
+& git fetch origin $Branch; Check "git fetch"
+$ImportBranch = "cp-sync/import-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+& git switch --create $ImportBranch "origin/$Branch"; Check "git switch"
 
 if (-not $AuthorName) { $AuthorName = (git config user.name) }
 if (-not $AuthorEmail) { $AuthorEmail = (git config user.email) }
@@ -102,7 +131,7 @@ foreach ($Name in $Configs.Keys) {
     & $Python -m cp_sync --config $Configs[$Name] --workspace $Directory --dry-run; Check "Preview"
 }
 Write-Host "`nCheck the 'Would archive platforms/<judge>/...' lines above. A Cloudflare challenge or HTTP 403 warning means that judge was skipped."
-if (-not (Confirm "Archive these submissions now?")) { Write-Host "Stopped. Nothing was changed."; exit 0 }
+if (-not (Confirm "Archive these submissions now?")) { Write-Host "Stopped. No submissions were archived."; exit 0 }
 
 $Before = git rev-parse HEAD
 Step "Archiving (one local commit per submission)"
@@ -114,12 +143,10 @@ Write-Host "`n$($New.Count) new commit(s):"
 git log --format="%h %ad %s" --date=iso "$Before..HEAD"
 if (-not $New.Count) { Write-Host "Nothing new to push."; exit 0 }
 
-if ($NoPush) { Write-Host "`n-NoPush given: review in $Directory, then run: git push origin $Branch"; exit 0 }
-if (-not (Confirm "Push $($New.Count) commit(s) to $Archive ($Branch)?")) {
-    Write-Host "Not pushed. Review in $Directory, then run: git push origin $Branch"; exit 0
+if ($NoPush -or -not (Confirm "Push $($New.Count) commit(s) to $ImportBranch and open a pull request into $Branch?")) {
+    Write-Host "`nNot pushed. Review $ImportBranch in $Directory. When ready, run:"
+    Write-Host "git push -u origin $ImportBranch"
+    Write-Host "Then open a pull request: $(Get-ImportCompareUrl $Archive $Branch $ImportBranch)"
+    exit 0
 }
-Step "Pushing"
-& git fetch origin $Branch; Check "git fetch"
-& git rebase --committer-date-is-author-date "origin/$Branch"; Check "git rebase"
-& git push origin "HEAD:$Branch"; Check "git push"
-Write-Host "`nDone: https://github.com/$Archive/commits/$Branch" -ForegroundColor Green
+Publish-Import $Archive $Branch $ImportBranch
