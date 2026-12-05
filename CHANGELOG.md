@@ -26,3 +26,17 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - ci: probe Codeforces statement routes ([cae709d](https://github.com/ThanhNguyxnOrg/cp-sync/commit/cae709dcf90cd5785d9bd286d0eabd065a4e4365))
 - ci: remove temporary Codeforces statement probe ([b067fa4](https://github.com/ThanhNguyxnOrg/cp-sync/commit/b067fa4ff27380aad7a9878f10c2b233b3d03aba))
 
+## [1.2.0] - 2026-12-05
+
+### Features
+
+- archive problem statement images locally ([5104043](https://github.com/ThanhNguyxnOrg/cp-sync/commit/51040435c0fbbfcd58b60418f42fe44f16b3411d))
+
+### Bug Fixes and Performance
+
+- prioritize legacy HackerRank README replacements ([01f0135](https://github.com/ThanhNguyxnOrg/cp-sync/commit/01f013552d8298729b57823f96a64da9717b3dde))
+
+### Other changes
+
+- test: verify archived image assets in live sync ([fc6c186](https://github.com/ThanhNguyxnOrg/cp-sync/commit/fc6c186143284e8224c01cca7e37d0d6471e14b7))
+
