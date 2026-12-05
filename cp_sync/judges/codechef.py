@@ -1,12 +1,21 @@
 import re
+from dataclasses import replace
 from urllib.parse import urlsplit
 
-from ..model import Submission, normalize_verdict, urlpart
+from bs4 import BeautifulSoup
+
+from ..http import HTTPError
+from ..model import ProblemStatement, Submission, SyncError, normalize_verdict, urlpart
+from ..statement import statement_markdown
 from .experimental import ExperimentalWebAdapter, Unavailable
 
 
 class CodeChef(ExperimentalWebAdapter):
     base_url = "https://www.codechef.com"
+
+    def __init__(self, config, http=None):
+        super().__init__(config, http)
+        self.problems = {}
 
     def history(self):
         cookie = self.config.secret("cookie", "CODECHEF_COOKIE", optional=True)
@@ -16,21 +25,47 @@ class CodeChef(ExperimentalWebAdapter):
         profile = f"{self.base}/users/{urlpart(self.handle)}"
         page = self.page(profile, headers=self.headers)
         solved = page.select_one("section.problems-solved")
-        if not solved:
-            raise Unavailable("CodeChef profile did not return a solved-problems section")
         targets = {}
-        for link in solved.select("a[href]"):
+        for link in solved.select("a[href]") if solved else ():
             target = self.local_url(profile, link["href"])
             if not target:
                 continue
             path = urlsplit(target).path.rstrip("/")
-            match = re.fullmatch(r"(?:/[A-Za-z0-9_-]+)?/status/([A-Za-z0-9_-]+),([A-Za-z0-9_-]+)", path)
-            if match and match[2].casefold() == self.handle.casefold():
-                targets[path] = match[1]
-        if not targets and solved.select("a[href*='/status/']"):
-            raise Unavailable("CodeChef account-scoped status links changed")
+            match = re.fullmatch(r"(?:/([A-Za-z0-9_-]+))?/status/([A-Za-z0-9_-]+),([A-Za-z0-9_-]+)", path)
+            if match and match[3].casefold() == self.handle.casefold():
+                targets[path] = (match[1] or "", match[2])
+        if targets:
+            yield from self.status_history(targets)
+        else:
+            yield from self.recent_history()
+
+    def recent_history(self):
+        index = 0
         seen_ids = set()
-        for path, problem in targets.items():
+        while True:
+            result = self.json("/recent/user", params={"page": index, "user_handle": self.handle})
+            if not isinstance(result, dict) or not isinstance(result.get("content"), str):
+                raise Unavailable("CodeChef recent activity response changed")
+            max_page = result.get("max_page")
+            if type(max_page) is not int or max_page < 0:
+                raise Unavailable("CodeChef recent activity pagination changed")
+            page = BeautifulSoup(result["content"], "html.parser")
+            rows = list(self.submissions(page))
+            ids = {item.submission_id for item in rows}
+            if ids and ids <= seen_ids:
+                raise Unavailable("CodeChef recent activity pagination repeated a page")
+            for item in rows:
+                if item.submission_id not in seen_ids:
+                    seen_ids.add(item.submission_id)
+                    if self.config.allows_verdict(item.verdict):
+                        yield item
+            index += 1
+            if index >= max_page:
+                return
+
+    def status_history(self, targets):
+        seen_ids = set()
+        for path, (contest, problem) in targets.items():
             url = self.base + path + ("?status=15" if self.config.accepted_only else "")
             seen_urls = set()
             while url:
@@ -38,59 +73,128 @@ class CodeChef(ExperimentalWebAdapter):
                     raise Unavailable("CodeChef status pagination repeated a page")
                 seen_urls.add(url)
                 page = self.page(url, headers=self.headers)
-                table = page.select_one("table:has(a[href^='/viewsolution/']), table.dataTable")
-                if not table:
-                    raise Unavailable("CodeChef status table not found; check the session and website layout")
-                labels = [cell.get_text(" ", strip=True).casefold() for cell in table.select("thead th")]
-                time_idx = next((i for i, label in enumerate(labels)
-                                 if any(s in label for s in ("date", "submitted", "submission time"))), None)
-                lang_idx = next((i for i, label in enumerate(labels) if "language" in label), 10)
-                status_idx = next((i for i, label in enumerate(labels) if "result" in label or "status" in label), None)
-                for row in table.select("tbody tr"):
-                    detail = row.select_one("a[href^='/viewsolution/']")
-                    if not detail or not (match := re.fullmatch(r"/viewsolution/([0-9]+)", detail["href"])):
-                        continue
-                    sid = match[1]
-                    if sid in seen_ids:
-                        continue
-                    cells = row.find_all("td", recursive=False)
-                    if not cells or lang_idx >= len(cells):
-                        raise Unavailable("CodeChef status columns changed")
-                    result = cells[status_idx] if status_idx is not None and status_idx < len(cells) else row
-                    verdict = self.verdict(result, has_column=result is not row)
-                    if not self.config.allows_verdict(verdict):
-                        continue
-                    date = row.select_one("td:has(time), td[data-timestamp], td.submission-time, td.date")
-                    if not date and time_idx is not None and time_idx < len(cells):
-                        date = cells[time_idx]
-                    if not date:
-                        self.warn_once("timestamp", "submission has no original timestamp column; skipping it")
-                        continue
-                    when = self.original_time(date, ("%d %b %Y %H:%M:%S", "%d %b %Y %H:%M"))
-                    if when:
-                        seen_ids.add(sid)
-                        yield Submission(
-                            self.config.name, sid, problem, problem, when, cells[lang_idx].get_text(" ", strip=True),
-                            self.base + detail["href"], f"{self.base}/problems/{urlpart(problem)}",
-                            verdict=verdict,
-                        )
+                for item in self.submissions(page, contest, problem):
+                    if item.submission_id not in seen_ids and self.config.allows_verdict(item.verdict):
+                        seen_ids.add(item.submission_id)
+                        yield item
                 url = self.next_page(page, url, path)
+
+    def submissions(self, page, contest="", problem=""):
+        table = page.select_one("table:has(a[href^='/viewsolution/'])") or page.select_one("table.dataTable")
+        if table is None:
+            raise Unavailable("CodeChef submission table not found; check the session and website layout")
+        labels = [" ".join(cell.get_text(" ", strip=True).casefold().split()) for cell in table.select("thead th")]
+        for row in table.select("tbody tr"):
+            detail = row.select_one("a[href^='/viewsolution/']")
+            if not detail or not (match := re.fullmatch(r"/viewsolution/([0-9]+)", detail["href"])):
+                continue
+            sid = match[1]
+            cells = row.find_all("td", recursive=False)
+
+            def column(predicate, fallback=None):
+                index = next((i for i, label in enumerate(labels) if predicate(label)), fallback)
+                return cells[index] if index is not None and index < len(cells) else None
+
+            lang = column(lambda label: label == "lang" or "language" in label, 10 if problem else None)
+            if lang is None:
+                raise Unavailable("CodeChef submission language column changed")
+            result = column(lambda label: "result" in label or "status" in label)
+            verdict = self.verdict(result or row, has_column=result is not None)
+            date = row.select_one("td:has(time), td[data-timestamp], td.submission-time, td.date")
+            if date is None:
+                date = column(lambda label: label == "time" or any(
+                    term in label for term in ("date", "submitted", "submission time")))
+            when = self.original_time(date, (
+                "%I:%M %p %d/%m/%y", "%d %b %Y %H:%M:%S", "%d %b %Y %H:%M",
+            ))
+            if not when:
+                continue
+            row_contest, row_problem = contest, problem
+            if not row_problem:
+                node = column(lambda label: label == "problem")
+                link = node.select_one("a[href]") if node else None
+                target = self.local_url(self.base + "/", link["href"]) if link else None
+                match = re.fullmatch(r"(?:/([A-Za-z0-9_-]+))?/problems/([A-Za-z0-9_-]+)/?",
+                                     urlsplit(target).path) if target else None
+                if not match:
+                    raise Unavailable("CodeChef recent activity problem links changed")
+                row_contest, row_problem = match[1] or "", match[2]
+            prefix = f"/{urlpart(row_contest)}" if row_contest else ""
+            runtime = column(lambda label: label.startswith(("runtime", "execution time", "time (")))
+            memory = column(lambda label: label.startswith("memory"))
+            yield Submission(
+                self.config.name, sid, row_problem, row_problem, when, lang.get_text(" ", strip=True),
+                self.base + detail["href"], f"{self.base}{prefix}/problems/{urlpart(row_problem)}",
+                contest_id=row_contest, verdict=verdict,
+                runtime=self.metric(runtime, {"s": 1000, "sec": 1000, "ms": 1}),
+                memory=self.metric(memory, {"kb": 0.001, "mb": 1, "gb": 1000}),
+            )
+
+    @staticmethod
+    def metric(cell, scales):
+        if cell is not None:
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([A-Za-z]+)", cell.get_text(" ", strip=True))
+            if match and match[2].lower() in scales:
+                return float(match[1]) * scales[match[2].lower()]
+        return None
 
     @staticmethod
     def verdict(cell, *, has_column):
-        for node in [cell, *cell.select("img, [title], [alt]")]:
-            if node.get("src") == "/misc/tick-icon.gif":
+        for node in [*cell.select("img, [title], [alt]"), cell]:
+            if urlsplit(node.get("src", "")).path == "/misc/tick-icon.gif":
                 return "accepted"
             for attr in ("alt", "title"):
                 value = normalize_verdict(node.get(attr))
-                if value and (has_column or value in ("accepted", "correct_answer")):
+                if value and (value in ("accepted", "correct_answer") or (
+                    has_column and value != "status_icon" and not value.isdecimal()
+                )):
                     return "accepted" if value == "correct_answer" else value
-        return normalize_verdict(cell.get_text(" ", strip=True)) if has_column else ""
+        value = normalize_verdict(cell.get_text(" ", strip=True)) if has_column else ""
+        return "" if value.isdecimal() else value
 
     def public_source(self, submission):
         return self.download(f"{self.base}/viewplaintext/{urlpart(submission.submission_id)}",
                              html_selector="pre")
 
+    def details(self, submission):
+        code = self.source(submission)
+        title, _ = self.problem(submission) if code else ("", None)
+        return replace(submission, code=code, problem_name=title or submission.problem_name)
+
+    def problem(self, submission):
+        url = submission.problem_url
+        if url not in self.problems and not self.statements_paused:
+            contest = (submission.contest_id or "PRACTICE").upper()
+            self.problems[url] = ("", None)
+            for code in dict.fromkeys((contest, "PRACTICE")):
+                path = f"/api/contests/{urlpart(code)}/problems/{urlpart(submission.problem_id)}"
+                try:
+                    data = self.json(path)
+                except SyncError as error:
+                    if isinstance(error, HTTPError) and error.status == 404:
+                        continue
+                    if isinstance(error, HTTPError) and (error.blocked_by or error.status == 429):
+                        self.statements_paused = True
+                    self.warn_once("problem", f"problem details unavailable ({error}); using problem ID")
+                    break
+                if (not isinstance(data, dict) or data.get("status") != "success"
+                        or data.get("problem_code") != submission.problem_id):
+                    continue
+                title = data.get("problem_name")
+                body = data.get("body")
+                self.problems[url] = (title.strip() if isinstance(title, str) else "",
+                                      body if isinstance(body, str) and body.strip() else None)
+                break
+        return self.problems.get(url, ("", None))
+
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, "#problem-statement, .problem-statement",
-                                   headers=self.headers)
+        _, body = self.problem(submission)
+        if not body:
+            return self.read_statement(submission.problem_url, "#problem-statement, .problem-statement",
+                                       headers=self.headers)
+        soup = BeautifulSoup(body, "html.parser")
+        for note in soup.select("aside"):
+            if note.get_text(" ", strip=True) == "All submissions for this problem are available.":
+                note.decompose()
+        text = statement_markdown(soup, submission.problem_url)
+        return ProblemStatement(text) if text else None

@@ -13,6 +13,7 @@ METRIC_UNITS = {
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
     "dmoj": ("ms", "MB"), "vnoj": ("s", "KB"), "spoj": ("s", ""), "timus": ("ms", "KB"),
+    "codechef": ("ms", "MB"),
 }
 
 COMMENT_PREFIXES = {
