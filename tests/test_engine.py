@@ -7,14 +7,17 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from test_adapters import FixtureHTTP
 from test_experimental_adapters import WebFixtureHTTP, request, response, table
 
 from cp_sync.cli import main
 from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
+from cp_sync.judges.codechef import CodeChef
 from cp_sync.judges.hackerrank import HackerRank
 from cp_sync.judges.spoj import SPOJ
 from cp_sync.migration import MIGRATION_MESSAGE, migrate_archive
@@ -144,6 +147,66 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("log", "-1", "--format=%an <%ae> %at %ct %s").strip(),
                          "Archive Owner <42+owner@users.noreply.github.com> 1700000000 1700000000 "
                          "[Kattis] hello. Hello, World! - Runtime 0.01 s")
+
+    def test_codechef_recent_activity_archives_titled_solution_statement_and_image(self):
+        base = "https://www.codechef.com"
+        accepted = '<span title="accepted"><img src="https://cdn.codechef.com/misc/tick-icon.gif" alt="status icon"></span>'
+
+        def activity(index, rows):
+            def check(url, kwargs):
+                self.assertEqual(url, base + "/recent/user")
+                self.assertEqual(kwargs, {"params": {"page": index, "user_handle": "alice"},
+                                          "headers": {"Cookie": "session=fixture"}})
+            return check, {"max_page": 2, "content": f"""
+                <table class="dataTable"><thead><tr><th>Time</th><th>Problem</th><th>Result</th>
+                <th>Lang</th><th>Solution</th></tr></thead><tbody>{rows}</tbody></table>
+                """}
+
+        def row(sid, date, result, language):
+            return f"""<tr><td title="{date}"><i class="fa-clock-o"></i></td>
+                       <td><a href="/START86A/problems/TREESAREFUN">TREESAREFUN</a></td>
+                       <td title="(100)">{result}</td><td>{language}</td>
+                       <td><a href="/viewsolution/{sid}">View</a></td></tr>"""
+
+        def source(url, kwargs):
+            self.assertEqual(url, base + "/viewplaintext/12")
+            self.assertEqual(kwargs, {"headers": {"Cookie": "session=fixture"}})
+
+        http = FixtureHTTP(
+            (base + "/users/alice", '<section class="problems-solved"><h3>Contests</h3>No links</section>'),
+            activity(0, row(13, "09:50 PM 19/04/23", accepted, "C++17")),
+            activity(1, row(12, "08:50 PM 19/04/23", accepted, "PYTH 3")
+                     + row(11, "07:50 PM 19/04/23", '<span title="wrong answer">WA</span>', "C")),
+            (source, SimpleNamespace(text="<pre>print(1)\n</pre>", headers={"Content-Type": "text/html"})),
+            (base + "/api/contests/START86A/problems/TREESAREFUN", {
+                "status": "success", "problem_code": "TREESAREFUN", "problem_name": "Trees Are Fun",
+                "body": ('<h3>Problem Statement</h3><p>Count the trees.</p>'
+                         '<img alt="Tree" src="/assets/tree.png">'
+                         '<aside>All submissions for this problem are available.</aside>'),
+            }),
+        )
+        config_path = self.root / "cp-sync-codechef.yml"
+        config_path.write_text("{}")
+        with patch.dict(os.environ, {
+            "CP_SYNC_INPUT_CODECHEF_HANDLE": "alice", "CP_SYNC_INPUT_CODECHEF_COOKIE": "session=fixture",
+            "GITHUB_ACTOR": "owner", "GITHUB_ACTOR_ID": "42",
+        }, clear=True), patch("cp_sync.images.StatementImages.fetch", return_value=("png", b"image")) as fetch:
+            config = load(config_path, action_inputs=True)
+            self.assertEqual(run(self.git, config, adapters={"codechef": lambda judge: CodeChef(judge, http)}), 1)
+        folder = self.work / "platforms/codechef/treesarefun-trees-are-fun"
+        self.assertEqual((folder / "solution.py").read_text(), "print(1)\n")
+        image, = (folder / "images").iterdir()
+        self.assertEqual(image.read_bytes(), b"image")
+        self.assertEqual((folder / "README.md").read_text(), (
+            f"# Trees Are Fun\n\n[Original problem]({base}/START86A/problems/TREESAREFUN)\n\n"
+            f"### Problem Statement\n\nCount the trees.\n\n![Tree](images/{image.name})\n"
+        ))
+        fetch.assert_called_once_with(base + "/assets/tree.png")
+        submitted = int(datetime(2023, 4, 19, 15, 20, tzinfo=UTC).timestamp())
+        self.assertEqual(self.git.run("log", "-1", "--format=%at %ct %an <%ae> %s").strip(),
+                         f"{submitted} {submitted} "
+                         "owner <42+owner@users.noreply.github.com> [CodeChef] TREESAREFUN. Trees Are Fun")
+        self.assertFalse(http.responses)
 
     def test_public_preview_reports_metadata_but_cannot_write(self):
         config = Config([JudgeConfig("codeforces", handle="alice", public_only=True)])

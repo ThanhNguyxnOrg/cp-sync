@@ -232,6 +232,24 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(adapter.source(first), "print(<x>)\n")
         self.assertFalse(adapter.http.responses)
 
+    def test_codechef_status_metrics_are_normalized_for_best_selection(self):
+        base = "https://www.codechef.com"
+        adapter = self.adapter("codechef", [
+            (base + "/users/alice", '<section class="problems-solved"><a href="/status/TEST,alice">TEST</a></section>'),
+            (base + "/status/TEST,alice?status=15", """
+             <table><thead><tr><th>Date</th><th>Result</th><th>Execution time</th><th>Memory</th>
+             <th>Language</th><th>Solution</th></tr></thead><tbody>
+             <tr><td>04 May 2025 20:00</td><td>AC</td><td>0.42 s</td><td>2048 KB</td><td>JAVA</td>
+             <td><a href="/viewsolution/12">View</a></td></tr>
+             </tbody></table>
+             """),
+        ])
+        item, = adapter.list_submissions()
+        self.assertEqual((item.runtime, item.memory), (420, 2.048))
+        self.assertEqual(submission_summary(item), "[CodeChef] TEST. TEST - Runtime 420 ms, Memory 2.048 MB")
+        self.assertEqual(language(item.language)[1], "java")
+        self.assertFalse(adapter.http.responses)
+
     def test_access_errors_defer_history_for_each_adapter(self):
         for judge, path in [
             ("kattis", "/login"), ("timus", "/status.aspx"),
