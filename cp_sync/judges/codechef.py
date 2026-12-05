@@ -46,9 +46,9 @@ class CodeChef(ExperimentalWebAdapter):
             course = re.fullmatch(r"/(practice|learn/course)/([A-Za-z0-9_-]+)", path)
             if course:
                 courses.add((course[1].split("/")[0], course[2]))
-        seen_ids, accepted_problems = set(), set()
+        seen_ids, accepted_problems, course_solves = set(), set(), {}
         history = self.status_history(targets) if targets else self.recent_history()
-        for item in self.with_course_history(history, courses, seen_ids):
+        for item in self.with_course_history(history, courses, seen_ids, course_solves):
             seen_ids.add(item.submission_id)
             if item.verdict == "accepted":
                 accepted_problems.add(item.problem_id)
@@ -60,13 +60,27 @@ class CodeChef(ExperimentalWebAdapter):
                   f"history exposed {len(accepted_problems)} distinct accepted problem(s)")
             if self.config.allows_verdict("accepted") and len(accepted_problems) < total:
                 self.warn_once("coverage", "CodeChef did not expose accepted submissions for every profile solve")
+                if courses:
+                    self.report_course_coverage(course_solves, accepted_problems)
 
-    def with_course_history(self, history, courses, seen_ids):
+    @staticmethod
+    def report_course_coverage(course_solves, accepted_problems):
+        missing = sorted(
+            (contest, problem, kind)
+            for (contest, problem), kind in course_solves.items()
+            if problem not in accepted_problems
+        )
+        print(f"codechef: linked syllabuses marked {len({problem for _, problem in course_solves})} "
+              f"distinct problem(s) solved; {len(missing)} solved course entries lack a verified accepted submission")
+        for contest, problem, kind in missing[:10]:
+            print(f"codechef: no verified accepted submission for solved course entry {contest}/{problem} ({kind})")
+
+    def with_course_history(self, history, courses, seen_ids, course_solves):
         yield from history
         if not courses:
             return
         try:
-            yield from self.course_history(courses, seen_ids)
+            yield from self.course_history(courses, seen_ids, course_solves)
         except HTTPError as error:
             if not error.blocked_by and error.status not in self.history_access_statuses:
                 raise
@@ -74,7 +88,7 @@ class CodeChef(ExperimentalWebAdapter):
         except Unavailable as error:
             self.warn_once("course-history", f"{error}; keeping listed history")
 
-    def course_history(self, courses, seen_ids):
+    def course_history(self, courses, seen_ids, course_solves):
         visited = set()
         for kind, slug in sorted(courses):
             data = self.json(f"/api/{kind}/syllabus/{urlpart(slug)}")
@@ -95,6 +109,12 @@ class CodeChef(ExperimentalWebAdapter):
                                 not re.fullmatch(r"[A-Za-z0-9_-]+", code) or (contest, code) in visited):
                             continue
                         visited.add((contest, code))
+                        if status == "solved":
+                            kind_name = problem.get("contentType")
+                            course_solves[contest, code] = (
+                                kind_name if isinstance(kind_name, str) and re.fullmatch(r"[a-z_]{1,30}", kind_name)
+                                else "unknown exercise type"
+                            )
                         yield from self.course_submissions(kind, slug, contest, code, seen_ids)
 
     @staticmethod
