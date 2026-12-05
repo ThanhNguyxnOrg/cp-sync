@@ -17,6 +17,8 @@ class SPOJ(ExperimentalWebAdapter):
         self.problems = {}
 
     def login(self):
+        if self.config.browser_profile:
+            return
         cookie = self.config.secret("cookie", "SPOJ_COOKIE", optional=True)
         if cookie:
             self.headers = {"Cookie": cookie}

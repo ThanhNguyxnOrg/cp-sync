@@ -29,6 +29,8 @@ class DMOJFamily(Adapter):
         self.headers = self.credential_headers()
 
     def credential_headers(self):
+        if self.config.browser_profile:
+            return {}
         return {"Cookie": self.config.secret("cookie", f"{self.config.name.upper()}_COOKIE")}
 
     def list_submissions(self):

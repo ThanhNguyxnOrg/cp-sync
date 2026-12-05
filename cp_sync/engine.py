@@ -7,6 +7,7 @@ from pathlib import Path
 from string import Formatter
 from time import monotonic
 
+from .browser import browser_http
 from .images import StatementImages
 from .judges import ADAPTERS
 from .model import JudgeSyncError, SyncError, language, number, slug, timestamp
@@ -288,7 +289,11 @@ def run(git, config, *, dry_run=False, adapters=None):
     for judge in config.judges:
         cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
         try:
-            adapter = (adapters or ADAPTERS)[judge.name](judge)
+            factory = (adapters or ADAPTERS)[judge.name]
+            if judge.browser_profile:
+                adapter = factory(judge, browser_http(judge, getattr(factory, "interval", 1.1)))
+            else:
+                adapter = factory(judge)
         except JUDGE_ERRORS as error:
             warn_judge_failure(failures, judge, "setup", error)
             continue

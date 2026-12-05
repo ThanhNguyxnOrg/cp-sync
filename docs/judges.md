@@ -188,6 +188,24 @@ GitHub-hosted runners can receive a Cloudflare challenge (HTTP 403) for SPOJ or 
 
 **Public repositories:** Do not run untrusted workflows or pull requests on a self-hosted runner. A schedule/dispatch-only workflow avoids fork PR triggers, but anyone who can modify workflows or their dependencies can still put the machine at risk. Use an isolated runner with least privilege and no personal browser profile, files, or credentials on the machine.
 
+## Optional browser profile for SPOJ and VNOJ (local or self-hosted)
+
+Off by default. Instead of a copied Cookie header, cp-sync can load SPOJ or VNOJ pages through your own signed-in browser profile with [Playwright](https://playwright.dev/python/). Use it only on your own machine or self-hosted runner; it refuses to run on GitHub-hosted runners. It adds no stealth or fingerprint changes and does not solve or wait out challenges: a Cloudflare challenge or HTTP 403 skips the judge exactly as in cookie mode. Check the judge's rules before automating your account.
+
+1. Install the extra and a browser: `pip install "cp-sync[browser] @ git+https://github.com/ThanhNguyxnOrg/cp-sync@v1"` then `python -m playwright install chromium`.
+2. Create a dedicated profile and sign in by hand (a window opens; press Enter in the terminal after signing in): `python -m cp_sync.browser ~/.cp-sync/spoj-profile https://www.spoj.com/login/`. Use a separate directory per judge, not your everyday browser profile, which is locked while that browser is open.
+3. Point the judge at it in YAML:
+
+```yaml
+judges:
+  spoj:
+    handle: your-spoj-username
+    browser_profile: ~/.cp-sync/spoj-profile
+    browser_headless: true   # set false to show the window
+```
+
+No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
+
 ## Verify a first run
 
 1. Enable just one judge and pick a known Accepted submission whose code you can view. A fresh test archive is useful because already archived submissions will not appear again.
