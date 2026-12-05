@@ -169,7 +169,7 @@ Settings on each judge:
 
 | Mode | What is kept |
 | --- | --- |
-| `best` (default) | One primary Accepted solution per problem. Programming-language submissions take priority over plain-text answers; then lower runtime, lower memory, and the earliest submission win. Missing metrics rank below known ones. A displaced plain-text answer is kept as `solution-<submission id>.txt` with the default layout. |
+| `best` (default) | One primary Accepted solution per problem. Programming-language submissions take priority over plain-text answers; then lower runtime, lower memory, and the earliest submission win. Missing metrics rank below known ones. A displaced plain-text file is removed only if its contents match the Text submission. |
 | `best-per-language` | One Accepted solution per problem and normalized language, ranked by runtime, memory, and submission time within each language. |
 | `all-accepted` | Every matching submission, with its own ID-named source file and commit. With `verdicts: all`, this keeps all completed attempts whose source is accessible. |
 | `latest` | The newest matching submission per problem and verdict. |
@@ -181,7 +181,7 @@ The latest/best modes replace the *managed* previous file when a better match be
 
 ### Migrating an existing archive
 
-Set the top-level `migrate_layout: true` and check out full Git history. This runs reconciliation instead of normal sync. Start with a dry-run; it reports renames, paths left unmatched, state remaps, and actual statement availability without writing files or committing. Reconciliation keeps tracked sources in their existing problem folders and leaves ambiguous matches unchanged. For older LeetCode folders with multiple solutions, it checks authenticated submission content, language and, when needed to distinguish identical sources, the Git author timestamp.
+Set the top-level `migrate_layout: true` and check out full Git history. This runs reconciliation instead of normal sync. Start with a dry-run; it reports renames, verified superseded text-answer removals, paths left unmatched, state remaps, and actual statement availability without writing files or committing. Reconciliation keeps tracked program sources in their existing problem folders and leaves ambiguous matches unchanged. For older LeetCode folders with multiple solutions, it checks authenticated submission content, language and, when needed to distinguish identical sources, the Git author timestamp.
 
 `migration_statement_limit` (default 25 per judge) and `migration_match_limit` (default 600 LeetCode detail lookups) bound each run; use 0 to disable that work. A write run checkpoints its progress so subsequent runs can resume. Missing statements are retried. To refresh generated HackerRank HTML from a specific earlier import, set `migration_refresh_from` to the full SHA just before that import: only HackerRank READMEs added after that commit that still contain the legacy challenge HTML wrapper are eligible for replacement. Migration attempts those replacements before filling missing READMEs, using the same per-judge limit. Other existing READMEs are left alone. Disable migration to resume normal sync.
 

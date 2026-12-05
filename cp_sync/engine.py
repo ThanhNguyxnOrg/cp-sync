@@ -99,6 +99,20 @@ def entry_is_text(entry):
     return entry.get("is_text", Path(entry["path"]).suffix.casefold() == ".txt")
 
 
+def verified_text_answer(path, item, adapter):
+    if item is None or language(item.language)[0] != "text" or path.suffix.casefold() != ".txt":
+        return False
+    try:
+        if not path.is_file():
+            return False
+        if not item.code:
+            item = (adapter.details(item) if hasattr(adapter, "details")
+                    else replace(item, code=adapter.source(item)))
+        return bool(item.code and item.code.strip() and path.read_bytes() == solution_text(item, False).encode())
+    except JUDGE_ERRORS + (OSError,):
+        return False
+
+
 def group(submission, mode):
     if mode == "all-accepted":
         return submission.submission_id
@@ -298,6 +312,7 @@ def run(git, config, *, dry_run=False, adapters=None):
             continue
         print(f"{judge.name}: fetched {len(records)} candidate record(s) in {monotonic() - started:.1f}s")
         candidates = select(records, judge, entries, existing_ids)
+        text_records = {item.submission_id: item for item in records if language(item.language)[0] == "text"}
         source_judges.append(judge.name)
         if cutoff and not judge.public_only and hasattr(adapter, "prefetch_problem_indices"):
             missing = [item for slot, item in candidates if slot not in entries and item.verdict == "accepted"
@@ -309,12 +324,12 @@ def run(git, config, *, dry_run=False, adapters=None):
                     warn_judge_failure(failures, judge, "problem lookup", error)
                     continue
         for slot, item in candidates:
-            pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key))
+            pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key, text_records))
     pending.sort(key=lambda event: rank(event[0], "latest"))
     counts = Counter()
     statements = {}
     writes = 0
-    for item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key in pending:
+    for item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key, text_records in pending:
         if judge.name in failures:
             continue
         if judge.max_submissions and counts[judge.name] >= judge.max_submissions:
@@ -382,13 +397,15 @@ def run(git, config, *, dry_run=False, adapters=None):
             raise SyncError(f"refusing to overwrite an existing archive path: {relative}")
         prior_copy = None
         accepted_entries = {}
+        prune_text = False
         if current and judge.mode != "all-accepted":
             accepted_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), "all-accepted"])
             accepted_entries = state["archives"].get(accepted_key, {})
             prior = accepted_entries.get(current["id"])
-            replacing_text = (not prior and judge.mode == "best" and entry_is_text(current)
+            replacing_text = (judge.mode == "best" and entry_is_text(current)
                               and language(item.language)[0] != "text")
-            if (prior and prior["path"] == current["path"]) or replacing_text:
+            prune_text = replacing_text and verified_text_answer(old, text_records.get(current["id"]), adapter)
+            if not prune_text and ((prior and prior["path"] == current["path"]) or (not prior and replacing_text)):
                 if judge.mode == "best" or old == solution:
                     previous_path = Path(current["path"])
                     saved = previous_path.with_name(f"solution-{slug(current['id'])}{previous_path.suffix}").as_posix()
@@ -408,6 +425,8 @@ def run(git, config, *, dry_run=False, adapters=None):
         counts[judge.name] += 1
         print(f"{'Would archive' if dry_run else 'Archiving'} {relative}")
         managed_paths.add(relative)
+        if prune_text:
+            print(f"{'Would remove' if dry_run else 'Removing'} superseded text answer {current['path']}")
         if dry_run:
             if default_folder:
                 problem_folders[folder_key] = fields["problem_folder"]
@@ -426,6 +445,11 @@ def run(git, config, *, dry_run=False, adapters=None):
             if statements[key]:
                 text = render_statement(item, statements[key])
         paths = {relative, config.state_file}
+        if prune_text:
+            for archive in state["archives"].values():
+                for key, row in list(archive.items()):
+                    if row["path"] == current["path"]:
+                        del archive[key]
         if prior_copy:
             if old.is_file():
                 old.rename(prior_copy)
@@ -457,9 +481,10 @@ def run(git, config, *, dry_run=False, adapters=None):
         if default_folder or prior_copy or (current and current.get("problem_id")):
             entries[slot]["problem_id"] = fields["problem_id"]
             problem_folders[folder_key] = fields["problem_folder"]
-        if prior_copy and judge.mode == "best":
-            if replacing_text and prior_copy.is_file():
+        if judge.mode == "best" and (prior_copy or prune_text):
+            if prune_text or (replacing_text and prior_copy.is_file()):
                 accepted_entries = state["archives"].setdefault(accepted_key, accepted_entries)
+            if prior_copy and replacing_text and prior_copy.is_file():
                 accepted_entries[current["id"]] = current | {"rank": current["rank"][-3:]}
             accepted_entries[item.submission_id] = entries[slot] | {"rank": rank(item, "all-accepted")}
         write(solution, solution_text(item, judge.solution_header))

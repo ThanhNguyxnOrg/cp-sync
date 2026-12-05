@@ -235,7 +235,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((solution.parent / "solution-1.cpp").read_text(), "// code 1\n")
         self.assertEqual((solution.parent / "solution-7.py").read_text(), "// code 7\n")
 
-    def test_best_promotes_accepted_program_and_preserves_previous_text_answer(self):
+    def test_best_promotes_accepted_program_and_removes_previous_text_answer(self):
         settings = Config([JudgeConfig("hackerrank", handle="alice", mode="best")])
         text = record("hackerrank", 1, 1700000000, contest_id="master", language="Text", code="0 1", runtime=1)
         wrong = record("hackerrank", 2, 1700000001, contest_id="master", verdict="wrong_answer", runtime=2)
@@ -243,10 +243,14 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(settings, {"hackerrank": [text, wrong]}), 1)
         folder = self.work / "platforms/hackerrank/master/problem"
         self.assertEqual((folder / "solution.txt").read_text(), "0 1\n")
+        migrate_archive(self.git, settings, adapters={"hackerrank": lambda _: FixtureAdapter([text, wrong])})
+        self.assertEqual((folder / "solution.txt").read_text(), "0 1\n")
         self.assertEqual(self.execute(settings, {"hackerrank": [text, wrong, program]}), 1)
         self.assertFalse((folder / "solution.txt").exists())
-        self.assertEqual((folder / "solution-1.txt").read_text(), "0 1\n")
+        self.assertFalse((folder / "solution-1.txt").exists())
         self.assertEqual((folder / "solution.cpp").read_text(), "// code 3\n")
+        state = json.loads((self.work / settings.state_file).read_text())
+        self.assertEqual({row["id"] for rows in state["archives"].values() for row in rows.values()}, {"3"})
         self.assertEqual(self.execute(settings, {"hackerrank": [text, wrong, program]}), 0)
 
     def test_latest_keeps_attempts_apart_and_writes_header_after_shebang(self):
@@ -379,7 +383,7 @@ class EngineTests(unittest.TestCase):
 
     def test_migration_preserves_bytes_remaps_checkpoint_and_resumes_readmes(self):
         settings = Config([JudgeConfig("hackerrank", handle="alice", mode="all-accepted")])
-        records = [record("hackerrank", 1, 1700000000, language="Text", runtime=10, contest_id="master"),
+        records = [record("hackerrank", 1, 1700000000, language="Text", code="7", runtime=10, contest_id="master"),
                    record("hackerrank", 2, 1700000001, runtime=20, contest_id="master"),
                    record("hackerrank", 3, 1700000002, problem_id="other", contest_id="master")]
         old = "platforms/hackerrank/master/problem"
@@ -394,17 +398,22 @@ class EngineTests(unittest.TestCase):
         settings.judges[0].mode = "best"
         settings.migration_statement_limit = 1
         head = self.git.run("rev-parse", "HEAD")
-        adapter = FixtureAdapter(records)
+        adapter = FixtureAdapter([replace(records[0], code=None), *records[1:]])
+        adapter.details = lambda item: replace(item, code="7")
         migration = {"hackerrank": lambda _: adapter}
         with redirect_stdout(io.StringIO()) as log:
             migrate_archive(self.git, settings, dry_run=True, adapters=migration)
         self.assertIn("statements rendered=1", log.getvalue())
         self.assertIn(f"Would write {old}/README.md", log.getvalue())
         self.assertIn("2 existing checkpoint path(s) remapped", log.getvalue())
+        self.assertIn(f"Would remove superseded text answer {old}/solution-1.txt", log.getvalue())
         self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
         self.assertFalse((self.work / old / "solution.txt").exists())
+        self.assertEqual((self.work / old / "solution-1.txt").read_text(), "7\n")
         migrate_archive(self.git, settings, adapters=migration)
-        self.assertEqual((self.work / old / "solution-1.txt").read_text(), "// code 1\n")
+        self.assertFalse((self.work / old / "solution-1.txt").exists())
+        state = json.loads((self.work / settings.state_file).read_text())
+        self.assertEqual({row["id"] for rows in state["archives"].values() for row in rows.values()}, {"2", "3"})
         self.assertEqual((self.work / old / "solution.cpp").read_text(), "// code 2\n")
         self.assertNotIn("Legacy content", dirty.read_text())
         missing = self.work / "platforms/hackerrank/master/other/README.md"
@@ -416,8 +425,25 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
         faster = replace(records[1], submission_id="4", code="// newer", runtime=1)
         self.assertEqual(self.execute(settings, {"hackerrank": records + [faster]}), 1)
-        self.assertEqual((self.work / old / "solution-1.txt").read_text(), "// code 1\n")
+        self.assertFalse((self.work / old / "solution-1.txt").exists())
         self.assertEqual((self.work / old / "solution.cpp").read_text(), "// newer\n")
+
+    def test_migration_keeps_programs_and_text_files_that_do_not_match_the_submission(self):
+        settings = Config([JudgeConfig("hackerrank", handle="alice", write_statement=False)])
+        folder = self.work / "platforms/hackerrank/master/problem"
+        folder.mkdir(parents=True)
+        (folder / "2.cpp").write_text("// code 2\n")
+        for name in ("solution-1.txt", "solution-3.txt"):
+            (folder / name).write_text("print(42)\n")
+        self.git.run("add", "--", "platforms")
+        self.git.run("commit", "-m", "Import legacy solutions")
+        program = record("hackerrank", 2, 1700000001, contest_id="master")
+        records = [replace(program, submission_id="1", language="Text", code="7"), program,
+                   replace(program, submission_id="3", language="Python", code="print(42)")]
+        migrate_archive(self.git, settings, adapters={"hackerrank": lambda _: FixtureAdapter(records)})
+        self.assertEqual((folder / "solution.cpp").read_text(), "// code 2\n")
+        for name in ("solution-1.txt", "solution-3.txt"):
+            self.assertEqual((folder / name).read_text(), "print(42)\n")
 
     def test_migration_matches_leetcode_source_language_and_git_date_without_guessing(self):
         folder = "platforms/leetcode/0001-two-sum"
