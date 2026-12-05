@@ -105,7 +105,7 @@ jobs:
           for role in author committer; do
             git -C consumer cat-file commit HEAD | grep -E "^$role .* 1661593777 [+]0000$"
           done
-          test -s consumer/platforms/aizu/alds1-3-b/6923757.c
+          test -s consumer/platforms/aizu/alds1-3-b/solution.c
           test -s consumer/platforms/aizu/alds1-3-b/README.md
           test "$(git -C consumer rev-parse HEAD)" = "$(git --git-dir="$RUNNER_TEMP/consumer.git" rev-parse main)"
           test -z "$(git -C consumer status --porcelain)"
