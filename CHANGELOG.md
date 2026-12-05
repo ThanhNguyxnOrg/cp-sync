@@ -155,3 +155,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - docs: clarify Timus source diagnostics ([5db5a18](https://github.com/ThanhNguyxnOrg/cp-sync/commit/5db5a183fed0ea09e4a46bb625fcfafaaf4ec324))
 
+## [1.6.2] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- include practice and learning path submissions ([45c126a](https://github.com/ThanhNguyxnOrg/cp-sync/commit/45c126af938a0242d216bdaef6c59e05a7a05428))
+
