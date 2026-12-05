@@ -206,6 +206,15 @@ judges:
 
 No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
 
+**Windows one-time import:** [`scripts/import-once.ps1`](../scripts/import-once.ps1) does all of the above in one go. It installs cp-sync with the browser extra, clones your archive, opens a sign-in window per judge, previews, archives, and pushes after you confirm:
+
+```powershell
+iwr https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.ps1 -OutFile import-once.ps1
+powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive <owner>/<archive-repo> -SpojHandle <spoj-username> -VnojHandle <vnoj-username>
+```
+
+Omit `-SpojHandle` or `-VnojHandle` to import only one judge. Pass `-NoPush` to review the commits before pushing them yourself.
+
 ## Verify a first run
 
 1. Enable just one judge and pick a known Accepted submission whose code you can view. A fresh test archive is useful because already archived submissions will not appear again.

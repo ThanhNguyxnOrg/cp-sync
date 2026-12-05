@@ -1,0 +1,125 @@
+<#
+.SYNOPSIS
+  One-time import of your SPOJ and/or VNOJ submissions into a GitHub archive, from your own Windows machine.
+
+.DESCRIPTION
+  Installs cp-sync with the optional browser extra, clones (or updates) your archive repository, opens a
+  browser window per judge so you can sign in yourself, previews the import, then archives every accepted
+  submission (one best solution per problem with a README statement) as commits dated at submission time,
+  and pushes them. Nothing is scheduled; run it again later to pick up new submissions.
+
+  Your sign-in stays in a dedicated browser profile under %LOCALAPPDATA%\cp-sync\profiles. No cookie or
+  password is copied anywhere. cp-sync does not solve or bypass access challenges: if a judge answers with
+  a Cloudflare challenge or HTTP 403, that judge is skipped.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File import-once.ps1 -Archive you/competitive-programming -SpojHandle you -VnojHandle you
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$Archive,
+    [string]$SpojHandle = "",
+    [string]$VnojHandle = "",
+    [string]$Directory = (Join-Path $HOME (Split-Path $Archive -Leaf)),
+    [string]$Branch = "main",
+    [string]$AuthorName = "",
+    [string]$AuthorEmail = "",
+    [string]$Ref = "v1",
+    [switch]$Headless,
+    [switch]$NoPush
+)
+$ErrorActionPreference = "Stop"
+
+function Step([string]$Text) { Write-Host "`n==> $Text" -ForegroundColor Cyan }
+function Check([string]$What) {
+    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)." }
+}
+function Confirm([string]$Question) {
+    (Read-Host "$Question [y/N]").Trim().ToLower() -in @("y", "yes")
+}
+
+$Judges = [ordered]@{}
+if ($SpojHandle) { $Judges["spoj"] = @{ Handle = $SpojHandle; Login = "https://www.spoj.com/login/" } }
+if ($VnojHandle) { $Judges["vnoj"] = @{ Handle = $VnojHandle; Login = "https://oj.vnoi.info/accounts/login/" } }
+if (-not $Judges.Count) { throw "Pass -SpojHandle and/or -VnojHandle (your username on the judge, not the display name)." }
+if ($Archive -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { throw "-Archive must look like owner/repository." }
+
+Step "Checking Python 3.11+ and Git"
+& py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))"
+if ($LASTEXITCODE -ne 0) { throw "Install Python 3.11+ from https://www.python.org/downloads/windows/ (keep the py launcher)." }
+& git --version; Check "git --version"
+
+$Tool = Join-Path $env:LOCALAPPDATA "cp-sync"
+$Python = Join-Path $Tool "venv\Scripts\python.exe"
+Step "Installing cp-sync ($Ref) and Chromium into $Tool"
+if (-not (Test-Path $Python)) { & py -3 -m venv (Join-Path $Tool "venv"); Check "venv creation" }
+& $Python -m pip install --quiet --upgrade pip; Check "pip upgrade"
+& $Python -m pip install --quiet --upgrade "cp-sync[browser] @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync install"
+& $Python -m playwright install chromium; Check "Chromium install"
+
+Step "Preparing $Archive in $Directory"
+if (-not (Test-Path (Join-Path $Directory ".git"))) {
+    & git clone "https://github.com/$Archive.git" $Directory; Check "git clone"
+}
+Set-Location -LiteralPath $Directory
+if ((git remote get-url origin) -notmatch "[:/]$([regex]::Escape($Archive))(\.git)?$") {
+    throw "$Directory exists but its origin is not $Archive. Pass -Directory with another path."
+}
+if (git status --porcelain) { throw "$Directory has uncommitted changes. Commit or stash them first." }
+& git switch $Branch; Check "git switch"
+& git pull --rebase origin $Branch; Check "git pull"
+
+if (-not $AuthorName) { $AuthorName = (git config user.name) }
+if (-not $AuthorEmail) { $AuthorEmail = (git config user.email) }
+if (-not $AuthorName -or -not $AuthorEmail) {
+    throw "Set -AuthorName and -AuthorEmail (for GitHub: <id>+<login>@users.noreply.github.com), or git config user.name/user.email."
+}
+
+$Configs = [ordered]@{}
+foreach ($Name in $Judges.Keys) {
+    $Judge = $Judges[$Name]
+    $ProfileDir = Join-Path $Tool "profiles\$Name"
+    Step "Sign in to $Name as $($Judge.Handle)"
+    Write-Host "A browser window opens. Sign in (complete any check yourself), then come back here and press Enter."
+    Write-Host "If you are already signed in from a previous run, just press Enter."
+    & $Python -m cp_sync.browser $ProfileDir $Judge.Login; Check "Browser sign-in"
+
+    $Config = Join-Path $Tool "import-$Name.yml"
+    @(
+        "author_name: '$($AuthorName -replace "'", "''")'"
+        "author_email: '$AuthorEmail'"
+        "judges:"
+        "  ${Name}:"
+        "    handle: '$($Judge.Handle)'"
+        "    mode: best"
+        "    browser_profile: '$ProfileDir'"
+        "    browser_headless: $(if ($Headless) { 'true' } else { 'false' })"
+    ) -join "`n" | ForEach-Object { [IO.File]::WriteAllText($Config, "$_`n", [Text.UTF8Encoding]::new($false)) }
+    $Configs[$Name] = $Config
+}
+
+Step "Preview (nothing is written yet)"
+foreach ($Name in $Configs.Keys) {
+    & $Python -m cp_sync --config $Configs[$Name] --workspace $Directory --dry-run; Check "Preview"
+}
+Write-Host "`nCheck the 'Would archive platforms/<judge>/...' lines above. A Cloudflare challenge or HTTP 403 warning means that judge was skipped."
+if (-not (Confirm "Archive these submissions now?")) { Write-Host "Stopped. Nothing was changed."; exit 0 }
+
+$Before = git rev-parse HEAD
+Step "Archiving (one local commit per submission)"
+foreach ($Name in $Configs.Keys) {
+    & $Python -m cp_sync --config $Configs[$Name] --workspace $Directory; Check "Archive"
+}
+$New = @(git rev-list "$Before..HEAD")
+Write-Host "`n$($New.Count) new commit(s):"
+git log --format="%h %ad %s" --date=iso "$Before..HEAD"
+if (-not $New.Count) { Write-Host "Nothing new to push."; exit 0 }
+
+if ($NoPush) { Write-Host "`n-NoPush given: review in $Directory, then run: git push origin $Branch"; exit 0 }
+if (-not (Confirm "Push $($New.Count) commit(s) to $Archive ($Branch)?")) {
+    Write-Host "Not pushed. Review in $Directory, then run: git push origin $Branch"; exit 0
+}
+Step "Pushing"
+& git fetch origin $Branch; Check "git fetch"
+& git rebase --committer-date-is-author-date "origin/$Branch"; Check "git rebase"
+& git push origin "HEAD:$Branch"; Check "git push"
+Write-Host "`nDone: https://github.com/$Archive/commits/$Branch" -ForegroundColor Green
