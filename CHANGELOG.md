@@ -118,3 +118,11 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - add opt-in browser profile fetch for SPOJ and VNOJ ([c9bf4cc](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c9bf4cc511d110c83c7fbdf9e6fcd8cbeb86b701))
 - add Windows one-time import script for SPOJ and VNOJ ([665c695](https://github.com/ThanhNguyxnOrg/cp-sync/commit/665c6951d6e54d65bf4b8d7508f5b4f2eccb4cfd))
 
+## [1.5.1] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- match Kattis CLI script login ([713dfd6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/713dfd61517bb15df9458974e2da0a84cfd4cd0c))
+- format AtCoder contest task labels in commit subjects ([e33bd9a](https://github.com/ThanhNguyxnOrg/cp-sync/commit/e33bd9a0665caa3151303369cb21a0b34dc73265))
+- open a pull request instead of pushing to main in import script ([abe6b20](https://github.com/ThanhNguyxnOrg/cp-sync/commit/abe6b2067635ca1001e2154ec072b74f37a6f5b8))
+
