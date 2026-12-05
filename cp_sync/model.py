@@ -123,6 +123,8 @@ class Submission:
     statement: str | None = None
     verdict: str = "accepted"
     problem_metadata: dict[str, str] = field(default_factory=dict)
+    runtime_percentile: float | None = None
+    memory_percentile: float | None = None
 
     def __post_init__(self):
         self.submitted_at = timestamp(self.submitted_at)
@@ -134,13 +136,14 @@ class Submission:
             "contest_id": slug(self.contest_id) if self.contest_id else "practice",
             "contest_slug": slug(self.contest_name or self.contest_id or "practice"),
             "problem_id": slug(self.problem_id), "problem_slug": slug(self.problem_name),
-            "problem_name": " ".join(self.problem_name.split()),
+            "problem_name": " ".join(self.problem_name.split()), "title": " ".join(self.problem_name.split()),
             "problem_index": re.sub(r"[^a-zA-Z0-9_-]", "", self.problem_index),
             "submission_id": slug(self.submission_id), "lang": lang, "ext": ext,
             "language": " ".join(self.language.split()), "url": self.url,
             "problem_url": self.problem_url, "date": self.submitted_at.date().isoformat(),
             "timestamp": self.submitted_at.isoformat(), "score": self.score,
             "runtime": self.runtime, "memory": self.memory,
+            "runtime_percentile": self.runtime_percentile, "memory_percentile": self.memory_percentile,
             "verdict": self.verdict,
         }
 

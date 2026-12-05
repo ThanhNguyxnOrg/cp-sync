@@ -76,14 +76,37 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(config, feeds), 2)
         log = self.git.run("log", "--reverse", "--format=%at %ct %an %s", "HEAD~2..HEAD")
         self.assertEqual(log.splitlines(), [
-            "1700000000 1700000000 Archive Test [dmoj] Problem (1)",
-            "1700000600 1700000600 Archive Test [atcoder] Problem (2)",
+            "1700000000 1700000000 Archive Test [DMOJ] problem. Problem",
+            "1700000600 1700000600 Archive Test [AtCoder] problem. Problem",
         ])
         self.assertEqual((self.work / "platforms/atcoder/problem/README.md").read_text(),
                          "# Problem\n\n[Original problem](https://fixture.test/problem)\n\n<p>Statement</p>\n")
         self.assertIn("| dmoj | 1 |", (self.work / "README.md").read_text())
         self.assertEqual(self.execute(config, feeds), 0)
         self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_commit_subject_metrics_and_workflow_actor_identity(self):
+        config_path = self.work / "cp-sync.yml"
+        config_path.write_text(
+            "judges: {leetcode: {handle: alice}, codeforces: {handle: alice, mode: all-accepted, verdicts: all}}"
+        )
+        with patch.dict(os.environ, {"GITHUB_ACTOR": "owner", "GITHUB_ACTOR_ID": "42"}, clear=True):
+            config = load(config_path, action_inputs=True)
+        config_path.unlink()
+        accepted = record("leetcode", 1, 1700000000, runtime=432, memory=22.2,
+                          runtime_percentile=22.8, memory_percentile=98.08,
+                          problem_index="3860", problem_name="Resulting String After Adjacent Removals")
+        rejected = record("codeforces", 2, 1700000001, verdict="wrong_answer", runtime=0,
+                          contest_id="1950", problem_index="A")
+        self.assertEqual(self.execute(config, {"leetcode": [accepted], "codeforces": [rejected]}), 2)
+        self.assertEqual(self.git.run("log", "--reverse", "--format=%s", "HEAD~2..HEAD").splitlines(), [
+            "[LeetCode] 3860. Resulting String After Adjacent Removals - Runtime 432 ms (22.80%), Memory 22.2 MB (98.08%)",
+            "[Codeforces] 1950A. Problem - Wrong Answer - Runtime 0 ms",
+        ])
+        self.assertEqual(
+            self.git.run("log", "-1", "--format=%an <%ae> %cn <%ce> %at %ct").strip(),
+            "owner <42+owner@users.noreply.github.com> owner <42+owner@users.noreply.github.com> 1700000001 1700000001",
+        )
 
     def test_public_preview_reports_metadata_but_cannot_write(self):
         config = Config([JudgeConfig("codeforces", handle="alice", public_only=True)])
@@ -148,7 +171,7 @@ class EngineTests(unittest.TestCase):
             "solutions/aizu/problem/README.md",
         ])
         self.assertEqual(self.git.run("log", "--format=%s", "HEAD~3..HEAD").splitlines(), [
-            "[library-checker] Problem (5)", "[library-checker] Problem (6)", "[aizu] Problem (3)",
+            "[Library Checker] problem. Problem", "[Library Checker] problem. Problem", "[Aizu] problem. Problem",
         ])
 
     def test_best_replaces_managed_file_across_languages_only_with_a_better_result(self):

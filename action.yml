@@ -25,6 +25,10 @@ inputs:
     description: Write problem statements as README.md when available (true by default; false to disable).
   solution-header:
     description: Add a metadata comment to supported solution languages (false by default).
+  commit-author-name:
+    description: Optional Git author name override. Defaults to the workflow actor unless configured in YAML.
+  commit-author-email:
+    description: Optional Git author email override. Defaults to the workflow actor's GitHub noreply email unless configured in YAML.
   leetcode-handle:
     description: LeetCode username. Leave unset to use YAML settings or skip the judge.
   leetcode-session:
@@ -95,6 +99,9 @@ runs:
         CP_SYNC_INPUT_VERDICTS: ${{ inputs.verdicts }}
         CP_SYNC_INPUT_STATEMENTS: ${{ inputs.statements }}
         CP_SYNC_INPUT_SOLUTION_HEADER: ${{ inputs.solution-header }}
+        CP_SYNC_INPUT_COMMIT_AUTHOR_NAME: ${{ inputs.commit-author-name }}
+        CP_SYNC_INPUT_COMMIT_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
+        PYTHONUNBUFFERED: '1'
         CP_SYNC_INPUT_LEETCODE_HANDLE: ${{ inputs.leetcode-handle }}
         CP_SYNC_INPUT_LEETCODE_SESSION: ${{ inputs.leetcode-session }}
         CP_SYNC_INPUT_LEETCODE_CSRF_TOKEN: ${{ inputs.leetcode-csrf-token }}

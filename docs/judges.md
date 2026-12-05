@@ -84,6 +84,8 @@ Observed source-page HTTP 403 responses came from CloudFront (`Server: CloudFron
 
 The [observed community REST endpoints](https://github.com/muhammadali382/hackersync/blob/main/docs/hackerrank-api-notes.md) are not an official API. The adapter verifies account ownership, rejects mismatched details/assessments, validates pagination, and treats an unexpectedly empty history as a session/feed problem. It does not use solved challenge summaries as submissions or invent timestamps for incomplete records.
 
+A mismatched submission detail is skipped and retried on the next run without stopping other submissions. History logs report page requests, already-archived IDs skipped, and metadata detail requests. History is still scanned for gaps: an older archived ID does not prove the rest of the feed is already backed up.
+
 ### DMOJ and VNOJ (VNOJ experimental)
 
 1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/). Open your profile and use the username in the link (not the display name) for `DMOJ_HANDLE` or `VNOJ_HANDLE`.

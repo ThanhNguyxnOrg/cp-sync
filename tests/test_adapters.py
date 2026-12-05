@@ -213,8 +213,9 @@ class AdaptersTest(unittest.TestCase):
                  "timestamp": "1700000001", "statusDisplay": "Wrong Answer"},
             ]}}}),
             (graphql, {"data": {"submissionList": {"hasNext": False, "submissions": []}}}),
-            (graphql, {"data": {"submissionDetails": {"code": "return 2;", "question": {"questionId": "1"}}}}),
-            (graphql, {"data": {"question": {"content": "<p>Description</p>", "difficulty": "Easy",
+            (graphql, {"data": {"submissionDetails": {"code": "return 2;", "question": {"questionId": "1"},
+                                                      "runtimePercentile": 22.8, "memoryPercentile": 98.08}}}),
+            (graphql, {"data": {"question": {"content": "<p>Description with <code>10<sup>5</sup></code>.</p>", "difficulty": "Easy",
                                             "topicTags": [{"name": "Array"}]}}}),
         ])
 
@@ -224,8 +225,9 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual((item.problem_id, item.runtime, item.memory), ("two-sum", 2.0, 5.4))
         item = adapter.details(item)
         self.assertEqual((item.problem_index, item.code), ("0001", "return 2;"))
+        self.assertEqual((item.runtime_percentile, item.memory_percentile), (22.8, 98.08))
         statement = adapter.statement(item)
-        self.assertEqual(statement.body, "<p>Description</p>")
+        self.assertEqual(statement.body, "Description with `10^(5)`.")
         self.assertEqual(statement.metadata, {"Difficulty": "Easy", "Tags": "Array"})
         self.assertFalse(adapter.http.responses)
 
@@ -505,6 +507,37 @@ class AdaptersTest(unittest.TestCase):
         ])
         adapter.skip_submission_ids = {"22"}
         self.assertEqual(list(adapter.list_submissions()), [])
+        self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_skips_bad_detail_and_keeps_other_submissions(self):
+        base = "https://www.hackerrank.com/rest/contests/master"
+        item = {"id": 22, "hacker_id": 7, "status": "Accepted", "challenge_slug": "strings"}
+        complete = {"created_at_epoch": 1700000000, "language": "cpp"}
+        adapter = self.adapter("hackerrank", [
+            (base + "/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
+            (base + "/submissions", {"models": [item, item | complete | {"id": 23},
+                                               item | complete | {"id": 24}], "total": 3}),
+            (base + "/challenges/strings/submissions/22", {"model": None}),
+            (base + "/challenges/strings/submissions/23", {"model": {"status": "Wrong Answer", "code": "reject"}}),
+            (base + "/challenges/strings/submissions/24", {"model": {"hacker_id": 7, "code": "keep"}}),
+        ])
+        with redirect_stdout(io.StringIO()) as log:
+            submissions = [adapter.details(item) for item in adapter.list_submissions()]
+        self.assertEqual([(item.submission_id, item.code) for item in submissions], [("23", None), ("24", "keep")])
+        self.assertIn("22 (missing model); will retry next run", log.getvalue())
+        self.assertIn("23 (verdict mismatch); will retry next run", log.getvalue())
+        self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_bounds_both_scans_of_growing_history(self):
+        base = "/rest/contests/master/submissions"
+        url = "https://www.hackerrank.com" + base
+        adapter = self.adapter("hackerrank", [
+            (url, {"models": [{"id": 1}], "total": 2}),
+            (url, {"models": [{"id": 2}], "total": 3}),
+            (url, {"models": [{"id": 4}], "total": 2}),
+            (url, {"models": [{"id": 1}], "total": 3}),
+        ])
+        self.assertEqual([item["id"] for item in adapter.pages(base)], [1, 2, 4])
         self.assertFalse(adapter.http.responses)
 
     def test_hackerrank_falls_back_when_large_history_pages_are_rejected(self):

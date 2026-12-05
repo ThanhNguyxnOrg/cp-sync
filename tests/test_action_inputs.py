@@ -15,6 +15,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ActionInputsTests(unittest.TestCase):
+    def test_workflow_actor_identity_and_explicit_author_overrides(self):
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch.dict(os.environ, {
+            "GITHUB_ACTOR": "archive-owner", "GITHUB_ACTOR_ID": "42", "CP_SYNC_INPUT_AIZU_HANDLE": "fixture",
+        }, clear=True):
+            settings = load(None, action_inputs=True)
+            self.assertEqual((settings.author_name, settings.author_email),
+                             ("archive-owner", "42+archive-owner@users.noreply.github.com"))
+            Path("cp-sync.yml").write_text("author_name: Archive Owner\n")
+            self.assertEqual(load(None, action_inputs=True).author_name, "Archive Owner")
+            os.environ["CP_SYNC_INPUT_COMMIT_AUTHOR_NAME"] = "Override Name"
+            os.environ["CP_SYNC_INPUT_COMMIT_AUTHOR_EMAIL"] = "override@example.invalid"
+            settings = load(None, action_inputs=True)
+            self.assertEqual((settings.author_name, settings.author_email),
+                             ("Override Name", "override@example.invalid"))
+
     def test_all_judges_can_run_without_yaml(self):
         variables = {
             "CP_SYNC_INPUT_" + name.upper().replace("-", "_") + "_HANDLE": "  fixture  "
@@ -106,6 +121,10 @@ judges:
         readme = (ROOT / "README.md").read_text()
         self.assertEqual(re.search(r"```yaml\n(.*?)```", readme, re.S)[1], workflow)
         self.assertNotIn("config", examples)
+        for field in ("name", "email"):
+            name = f"commit-author-{field}"
+            self.assertIn(name, metadata["inputs"])
+            self.assertEqual(step["env"][f"CP_SYNC_INPUT_COMMIT_AUTHOR_{field.upper()}"], "${{ inputs." + name + " }}")
         for action in (quick_start, full_action):
             self.assertEqual(action["uses"], "ThanhNguyxnOrg/cp-sync@v1.0.1")
             self.assertEqual(action["name"], "Competitive Programming Sync")

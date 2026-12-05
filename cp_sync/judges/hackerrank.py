@@ -1,4 +1,5 @@
 from dataclasses import replace
+from time import monotonic
 
 from ..http import HTTPError
 from ..model import Submission, SyncError, normalize_verdict, number, timestamp, urlpart
@@ -23,7 +24,7 @@ def submission_verdict(item):
 def safe_scope(item, contest):
     actual = item.get("contest_slug")
     return (
-        (not actual or actual.casefold() == contest.casefold())
+        (not actual or isinstance(actual, str) and actual.casefold() == contest.casefold())
         and item.get("company") in (None, "", False, {})
         and not any(affirmative(item.get(key)) for key in ("custom", "is_custom"))
     )
@@ -44,6 +45,8 @@ class HackerRank(Adapter):
         self.headers = {"Cookie": cookie, "Accept": "application/json",
                         "X-Requested-With": "XMLHttpRequest"}
         self.owner = None
+        self.page_requests = 0
+        self.detail_requests = 0
 
     def get(self, path, referer="/", **kwargs):
         return self.http.json(
@@ -63,9 +66,11 @@ class HackerRank(Adapter):
         seen = set()
         signatures = set()
         total = None
+        initial_total = None
         changed = False
         while True:
             try:
+                self.page_requests += 1
                 data = self.get(path, referer, params={"offset": offset, "limit": self.page_size})
             except HTTPError as error:
                 if offset or self.page_size == 10 or error.status not in (400, 422):
@@ -79,6 +84,8 @@ class HackerRank(Adapter):
             reported = value(data, "total", "total_count", "totalCount")
             if reported is not None:
                 count = int(reported)
+                if initial_total is None:
+                    initial_total = count
                 changed |= total is not None and total != count
                 total = count
             keys = [
@@ -109,16 +116,20 @@ class HackerRank(Adapter):
                     if changed or moving:
                         return True
                     raise SyncError("hackerrank: submission feed did not match its reported count")
+                if offset >= initial_total:
+                    return True
             elif not batch:
                 return changed
 
     def list_submissions(self):
+        started = monotonic()
         account = urlpart(self.handle)
         profile = self.get(f"/rest/contests/master/hackers/{account}/profile")["model"]
         returned_name = value(profile, "username", "user_name", "handle")
         self.owner = value(profile, "id", "hacker_id", "user_id")
         if self.owner is None or str(returned_name).casefold() != self.handle.casefold():
             raise SyncError("hackerrank: unable to verify the configured account")
+        tracked = 0
         for contest in dict.fromkeys(["master", *self.config.contests]):
             contest_path = f"/rest/contests/{urlpart(contest)}/submissions"
             owned, records = 0, 0
@@ -134,16 +145,17 @@ class HackerRank(Adapter):
                 if str(value(item, "hacker_id", "hackerId", "user_id")) != str(self.owner):
                     continue
                 owned += 1
+                sid = str(value(item, "id", "submission_id", "submissionId"))
+                if sid in self.skip_submission_ids:
+                    tracked += 1
+                    continue
                 verdict = submission_verdict(item)
                 if not safe_scope(item, contest) or not self.config.allows_verdict(verdict):
                     continue
                 challenge = item.get("challenge") or {}
                 slug = value(challenge, "slug", "challenge_slug") or item.get("challenge_slug")
-                sid = value(item, "id", "submission_id", "submissionId")
-                if not slug or not str(sid).isdigit():
+                if not slug or not sid.isdigit():
                     print("hackerrank: skipping a submission without a challenge slug or ID")
-                    continue
-                if str(sid) in self.skip_submission_ids:
                     continue
                 name = value(challenge, "name", "title") or slug
                 base = f"/contests/{urlpart(contest)}" if contest != "master" else ""
@@ -151,8 +163,10 @@ class HackerRank(Adapter):
                 code = None
                 lang = value(item, "language", "lang")
                 date = self.date(item)
+                if date and self.config.since and date < self.config.since:
+                    continue
                 if not date or not lang:
-                    detail = self.detail(contest, slug, str(sid), verdict)
+                    detail = self.detail(contest, slug, sid, verdict)
                     date = date or self.date(detail or {})
                     lang = lang or value(detail or {}, "language", "lang")
                     code = self.code(detail or {})
@@ -162,7 +176,7 @@ class HackerRank(Adapter):
                 if self.config.since and date < self.config.since:
                     continue
                 yield Submission(
-                    self.config.name, str(sid), slug, name, date, lang, self.base + f"/submissions/code/{sid}",
+                    self.config.name, sid, slug, name, date, lang, self.base + f"/submissions/code/{sid}",
                     problem_url, contest_id=contest, code=code, score=number(item.get("score")),
                     runtime=number(item.get("runtime")), memory=number(item.get("memory")), verdict=verdict,
                 )
@@ -173,6 +187,9 @@ class HackerRank(Adapter):
                                  params={"limit": 20, "response_version": "v2"})
                 if not isinstance(probe.get("models"), list) or probe["models"]:
                     raise SyncError("hackerrank: unexpected empty history; check the session cookie")
+        print(f"hackerrank: history completed in {monotonic() - started:.1f}s: "
+              f"{self.page_requests} page requests, {tracked} archived records skipped, "
+              f"{self.detail_requests} metadata detail requests")
 
     @staticmethod
     def date(item):
@@ -187,20 +204,30 @@ class HackerRank(Adapter):
         path = f"/contests/{urlpart(contest)}/challenges/{urlpart(slug)}/submissions"
         referer = path.removeprefix("/contests/master") if contest == "master" else path
         try:
-            item = self.get(f"/rest{path}/{urlpart(sid)}", referer)["model"]
+            self.detail_requests += 1
+            data = self.get(f"/rest{path}/{urlpart(sid)}", referer)
         except HTTPError as error:
-            if error.status in (403, 404):
+            if not error.blocked_by and error.status in (403, 404):
                 return None
             raise
+        item = data.get("model") if isinstance(data, dict) else None
+        if not isinstance(item, dict) or not item:
+            return self.unexpected_detail(sid, "missing model")
         owner = value(item, "hacker_id", "hackerId", "user_id")
         detail_id = value(item, "id", "submission_id", "submissionId")
         verdict = value(item, "status", "verdict", "result")
-        if ((owner is not None and str(owner) != str(self.owner))
-                or (detail_id is not None and str(detail_id) != sid)
-                or not safe_scope(item, contest)
-                or (verdict is not None and submission_verdict(item) != expected_verdict)):
-            raise SyncError(f"hackerrank: unexpected detail for submission {sid}")
+        if owner is not None and str(owner) != str(self.owner):
+            return self.unexpected_detail(sid, "owner mismatch")
+        if detail_id is not None and str(detail_id) != sid:
+            return self.unexpected_detail(sid, "ID mismatch")
+        if not safe_scope(item, contest):
+            return self.unexpected_detail(sid, "out of scope")
+        if verdict is not None and submission_verdict(item) != expected_verdict:
+            return self.unexpected_detail(sid, "verdict mismatch")
         return item
+
+    def unexpected_detail(self, sid, reason):
+        self.warn_once(("detail", sid), f"unexpected detail for submission {sid} ({reason}); will retry next run")
 
     @staticmethod
     def code(item):
