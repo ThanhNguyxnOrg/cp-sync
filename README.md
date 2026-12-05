@@ -31,7 +31,7 @@ Top-level settings:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `judges` | Required | Map of judge names to configuration: `leetcode`, `codeforces` (including Gym), `atcoder`, `hackerrank`, `dmoj`, `vnoj`, `cses`, `aizu`, `library-checker`, `yukicoder`. |
+| `judges` | Required | Map of judge names to configuration: `leetcode`, `codeforces` (including Gym), `atcoder`, `hackerrank`, `dmoj`, `vnoj`, `cses`, `aizu`, `library-checker`, `yukicoder`, `kattis`, `timus`, `spoj`, `codechef`. |
 | `defaults` | Empty | Defaults for `mode`, `languages`, `since`, `max_submissions`, `path_template`, `commit_message`, and `write_statement`. Judge settings override these. |
 | `author_name` | `cp-sync[bot]` | Git author name. |
 | `author_email` | `cp-sync@users.noreply.github.com` | Git author email; use your GitHub verified or noreply email if you want the commits attributed to you. |
@@ -56,7 +56,7 @@ Settings on each judge:
 | `credentials` | Judge defaults | Map credential keys to **environment variable names**, never values (e.g. `credentials: {session: PERSONAL_LC_SESSION}`). Keys and default names are listed in the [judge guide](docs/judges.md). |
 | `base_url` | Judge default | HTTPS origin with no path. Intended for trusted DMOJ-family installations; never send a session cookie to an origin you do not control or trust. |
 | `contests` | `[]` | Additional HackerRank contest slugs. Practice (`master`) is always included. |
-| `timezone` | `UTC` | IANA zone for CSES result timestamps that do not contain an explicit offset. Match your account's displayed timezone. |
+| `timezone` | `UTC` | IANA zone for timezone-less timestamps from CSES, Kattis, Timus, SPOJ, and CodeChef. Match the judge's displayed timezone; explicit offsets take precedence. |
 | `legacy_commit_prefix` | Disabled | LeetCode-only migration in a latest mode. See below. |
 | `public_only` | `false` | Codeforces-only, requires dry-run. Uses unsigned public APIs and previews accepted submission metadata; never downloads or writes code. |
 

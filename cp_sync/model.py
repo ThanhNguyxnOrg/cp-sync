@@ -32,7 +32,7 @@ def urlpart(value):
 LANGUAGES = (
     ("cpp", "cpp", r"c\+\+|cpp|g\+\+|clang\+\+"),
     ("csharp", "cs", r"c#|csharp|mono"),
-    ("python", "py", r"python|pypy|^py[23]?$"),
+    ("python", "py", r"python|pypy|^pyth\b|^py[23]?$"),
     ("javascript", "js", r"javascript|node\.js|^js(?:\d+)?$"),
     ("typescript", "ts", r"typescript"),
     ("kotlin", "kt", r"kotlin|^kt$"),

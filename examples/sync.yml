@@ -37,3 +37,7 @@ jobs:
           DMOJ_COOKIE: ${{ secrets.DMOJ_COOKIE }}
           VNOJ_COOKIE: ${{ secrets.VNOJ_COOKIE }}
           CSES_COOKIE: ${{ secrets.CSES_COOKIE }}
+          KATTIS_TOKEN: ${{ secrets.KATTIS_TOKEN }}
+          TIMUS_PASSWORD: ${{ secrets.TIMUS_PASSWORD }}
+          SPOJ_PASSWORD: ${{ secrets.SPOJ_PASSWORD }}
+          CODECHEF_COOKIE: ${{ secrets.CODECHEF_COOKIE }}

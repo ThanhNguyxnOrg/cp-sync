@@ -55,14 +55,17 @@ class Adapter:
 
 class PublicArchiveAdapter(Adapter):
     source_paused = False
+    access_label = "public"
+    history_access_statuses = (401, 403, 429)
+    source_access_statuses = (302, 401, 403, 404)
 
     def list_submissions(self):
         try:
             return list(self.history())
         except HTTPError as error:
-            if not error.blocked_by and error.status not in (401, 403, 429):
+            if not error.blocked_by and error.status not in self.history_access_statuses:
                 raise
-            self.warn_once("history", f"public history unavailable ({error.blocked_by or error}); "
+            self.warn_once("history", f"{self.access_label} history unavailable ({error.blocked_by or error}); "
                            "skipping this judge without writing partial history; will retry next run")
             return []
 
@@ -76,8 +79,8 @@ class PublicArchiveAdapter(Adapter):
                 self.source_paused = True
                 self.warn_once("source-paused", f"{error.blocked_by or error}; "
                                "source downloads are paused for this run and will retry next time")
-            elif error.status in (302, 401, 403, 404):
-                self.warn_once("source", f"public source unavailable ({error}); "
+            elif error.status in self.source_access_statuses:
+                self.warn_once("source", f"{self.access_label} source unavailable ({error}); "
                                "inaccessible submissions will retry next run")
             else:
                 raise

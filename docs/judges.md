@@ -13,6 +13,10 @@ Use your **own account** and a session you already have. Copy values in the brow
 | Aizu Online Judge | None | Public submission records and public source reviews. |
 | Library Checker | None | Official v3 API for history and public source. |
 | yukicoder | None | Public HTML submission list and linked raw source. |
+| Kattis | `token` → `KATTIS_TOKEN` | Script login, user submission tab, and raw download links. |
+| Timus | `password` → `TIMUS_PASSWORD` | Author status pages and authenticated source form. |
+| SPOJ | `password` → `SPOJ_PASSWORD` | Session login, user status pages, and source downloads. |
+| CodeChef | `cookie` → `CODECHEF_COOKIE` | Account-scoped problem status pages and plaintext source. |
 
 ### LeetCode
 
@@ -76,17 +80,31 @@ Use `yukicoder` and set `handle` to the quoted numeric ID from your `/users/<id>
 
 Aizu, Library Checker, and yukicoder do not download problem statements. For these adapters, an authentication/access error or persistent rate limit on history defers the whole judge rather than using partial history. A challenge or persistent rate limit on source defers remaining source requests for that judge; an individual unavailable source remains pending.
 
+### Kattis (experimental)
+
+Sign in at [Open Kattis](https://open.kattis.com/) and download [your `.kattisrc`](https://open.kattis.com/download/kattisrc). Set `handle` to the file's username and put only its token in `KATTIS_TOKEN`. Do not upload the file or copy its server URLs into the workflow. The adapter uses the [official CLI's script login](https://github.com/Kattis/kattis-cli/blob/master/submit.py), [AutoKattis's paginated submissions tab](https://github.com/RussellDash332/autokattis), and the [community downloader's source links](https://github.com/0xecho/KattisSubmissionsDownloader). It archives accepted single-file submissions only. Multi-file submissions are skipped rather than archived incompletely.
+
+### Timus (experimental)
+
+Set `handle` to your quoted numeric JUDGE_ID and save the account password as `TIMUS_PASSWORD`. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your recent submissions have code links. The adapter reads the main archive status pages filtered by author and follows the server's next cursor. It sends credentials in the HTTPS source form body, not as query parameters, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). The example uses `Asia/Yekaterinburg`; confirm it matches the status page's displayed time before enabling writes. Contest history outside the main archive is not included.
+
+### SPOJ (experimental)
+
+Set `handle` to your SPOJ username and put the site password in `SPOJ_PASSWORD`. The adapter submits the same-origin login form and uses the resulting session for status and source requests. See the [community status-page downloader](https://github.com/dipta007/spoj-code-downloader) and the [community source-download route](https://github.com/sanchitnarula/SPOJ-Solution-Downloader). If the expected source route returns 404, the adapter tries the documented community download variant. A browser verification challenge is not bypassed.
+
+### CodeChef (experimental)
+
+Sign in at [CodeChef](https://www.codechef.com/), open one of your accepted submissions, and copy the Cookie header **value** for the same origin to `CODECHEF_COOKIE`. Set `handle` to your username. The adapter follows account-scoped status links in the solved-problems section, reads accepted rows with original timestamps, and requests `viewplaintext` for those IDs. It follows the [community history scraper](https://github.com/th3c0d3br34ker/submissions-scraper-selenium) and [CodeSync plaintext source flow](https://github.com/rithikg24/CodeSync). Only submissions reachable from the rendered profile links are covered; the adapter does not infer dates from solved summaries. Refresh the session if the site denies access.
+
+For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. These adapters do not download problem statements.
+
 ## Other judges assessed
 
 These are research findings, not claims that a service has no API or that it is inaccessible from every runner. A history-only or solved-problem feed is not enough to archive original code with its submission timestamp.
 
 | Judge | Status and reason |
 | --- | --- |
-| [CodeChef](https://www.codechef.com/) | Deferred. The public site/API probe returned HTTP 403; no current, reliable account-history and source pair was verified. |
-| [SPOJ](https://www.spoj.com/tutorials/) | Deferred. Public requests were blocked with HTTP 403; no supported access path for the user's code was verified. |
-| [Kattis](https://open.kattis.com/) | Deferred. Public profile worked, but the tested public history route did not yield a submission table. [AutoKattis](https://github.com/RussellDash332/autokattis) shows a community scraping approach; authenticated history and code were not verified. |
-| [Timus](https://acm.timus.ru/faq.aspx) | Deferred. Status pages expose timestamps and verdicts, but the judge requires the competitor's JUDGE_ID and password for source access. The authenticated flow was not verified. |
-| [UVa / Online Judge](https://onlinejudge.org/) | Deferred. The [uHunt API](https://uhunt.onlinejudge.org/api) documents user and submission history; the tested username lookup returned HTTP 502, and the published methods don't provide source. |
+| [UVa / Online Judge](https://onlinejudge.org/) | Deferred. The [uHunt API](https://uhunt.onlinejudge.org/api) documents submission IDs, timestamps and verdicts, but not source downloads. The tested username lookup returned HTTP 502, and the Online Judge site returned an offline page. No current community implementation was found that verifies retrieving the original code by submission ID through a normal authenticated account. |
 | [LightOJ](https://lightoj.com/) | Deferred. The tested documentation/probe did not establish a reliable API for both account history and source. |
 | [LQDOJ](https://lqdoj.edu.vn/) | No preset. The live API probe received a Cloudflare challenge. The public [project](https://github.com/lqdoj/LQDOJ) did not establish that the deployed site accepts DMOJ v2/raw routes. Set a custom DMOJ origin only after verifying your instance's compatibility. |
 | QHOJ | No preset. No live endpoint or compatible DMOJ API was established. A known, trusted DMOJ-compatible deployment can use the custom-origin option. |
@@ -102,3 +120,5 @@ These are research findings, not claims that a service has no API or that it is 
 Public checks confirmed Codeforces `user.status` and normal/gym contest lists, AtCoder Problems history and its inclusive cursor, DMOJ's filtered API v2 submission listing, and the public CSES task and list pages. VNOJ API and an AtCoder source page returned HTTP 403 from the development environment. DMOJ source without a signed-in session returned HTTP 403. Authenticated LeetCode, Codeforces source, HackerRank, DMOJ/VNOJ source, and CSES results were tested with fixtures, not a real logged-in session.
 
 Aizu page 0 and page 1, a public Aizu review, filtered Library Checker history and source detail, and two filtered yukicoder pages plus a raw source response were checked live without credentials. Private sources, other regions, and hosted-runner reachability for these endpoints were not verified.
+
+Timus public status pagination and the source authentication form were checked live. Public SPOJ probes received a Cloudflare challenge, CodeChef requests returned HTTP 403, and the public Kattis probe did not expose an authenticated submission table. These are observations from development, not global availability claims. The four new authenticated flows were tested with fixtures, not with real credentials or on a hosted runner.

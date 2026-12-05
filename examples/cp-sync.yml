@@ -33,6 +33,20 @@ judges:
   yukicoder:
     enabled: false
     handle: "12345"
+  kattis:
+    enabled: false
+    handle: your-kattis-username
+  timus:
+    enabled: false
+    handle: "123456"
+    timezone: Asia/Yekaterinburg
+  spoj:
+    enabled: false
+    handle: your-spoj-username
+  codechef:
+    enabled: false
+    handle: your-codechef-username
+    timezone: Asia/Kolkata
 
 # Enable this to insert a managed stats section into an existing or new README.
 # stats_readme: README.md
