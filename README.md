@@ -60,11 +60,13 @@ The workflow checks out a real branch and uses GitHub's built-in token with `con
 
 If preview finds no submissions, check that the handle variable is set, that your account has submissions matching the mode and verdict filter, and that the judge exposes their source. Read the judge-specific warnings and [credential refresh instructions](docs/judges.md#collecting-and-refreshing-browser-credentials). A preview that skips a judge is not proof that its credentials work.
 
+## One-time local import
+
+Import existing SPOJ, VNOJ, or DMOJ submissions without setting up recurring sync. The [one-time local import guide](docs/judges.md#one-time-local-import) has setup steps and commands for Windows (PowerShell) and macOS/Linux (Bash).
+
 ## CLI
 
-To import SPOJ, VNOJ, or DMOJ once, use the [local import scripts](docs/judges.md#one-time-local-import) for Windows, macOS, or Linux. They preview first, then create local commits and, if you confirm, publish a new import branch for review in a pull request. Use `-NoPush` (PowerShell) or `--no-push` (Bash) to keep the commits local. No Actions workflow or runner is needed.
-
-The same package works outside Actions on Python 3.11+ with Git:
+The package works outside Actions on Python 3.11+ with Git:
 
 ```sh
 python -m venv /path/outside/archive/venv
