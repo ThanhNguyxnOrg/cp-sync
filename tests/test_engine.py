@@ -14,7 +14,7 @@ from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
 from cp_sync.judges.hackerrank import HackerRank
-from cp_sync.migration import migrate_archive
+from cp_sync.migration import MIGRATION_MESSAGE, migrate_archive
 from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
 from cp_sync.presentation import submission_summary
 
@@ -467,6 +467,45 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((self.work / folder / "solution-rust.rs").read_text(), "not in history\n")
         state = json.loads((self.work / settings.state_file).read_text())
         self.assertEqual(next(iter(state["archives"].values()))["3"]["path"], folder + "/solution-3.py")
+
+    def test_migration_repairs_only_matching_examples_in_generated_codeforces_readmes(self):
+        settings = Config([JudgeConfig("codeforces", handle="alice")], migration_statement_limit=1)
+        adapter = FixtureAdapter([])
+        adapter.base = "https://codeforces.com"
+        adapters = {"codeforces": lambda _: adapter}
+
+        def add_example(index, message):
+            folder = self.work / "platforms/codeforces/contests/1873-round" / f"{index}-problem"
+            folder.mkdir(parents=True)
+            (folder / "solution.cpp").write_text("// source\n")
+            readme = folder / "README.md"
+            readme.write_text(
+                f"# Problem\n\n[Original problem](https://codeforces.com/contest/1873/problem/{index})\n\n"
+                "![Local](images/diagram.png)\n\n## Example\n\n### Input\n\n"
+                "```\n2\n\n\n\nX.\n\n\n\n.X\n```\n\n### Output\n\n```\n4\n```\n"
+            )
+            self.git.run("add", "--", folder.relative_to(self.work).as_posix())
+            self.git.run("commit", "-m", message)
+            return readme
+
+        generated = add_example("A", MIGRATION_MESSAGE)
+        manual = add_example("B", "Write my own README")
+        changed_source = add_example("C", MIGRATION_MESSAGE)
+        original = generated.read_text()
+        fixed = "## Example\n\n### Input\n\n```\n2\nX.\n\n .X\n```\n\n### Output\n\n```\n4\n```"
+        with patch.object(adapter, "statement", side_effect=[fixed, fixed, fixed.replace("X.", "XX")]) as fetch:
+            with redirect_stdout(io.StringIO()) as log:
+                migrate_archive(self.git, settings, dry_run=True, adapters=adapters)
+            self.assertIn("examples repaired=1", log.getvalue())
+            self.assertEqual(generated.read_text(), original)
+            migrate_archive(self.git, settings, adapters=adapters)
+            migrate_archive(self.git, settings, adapters=adapters)
+        self.assertEqual(
+            [call.args[0].problem_index for call in fetch.call_args_list], ["A", "A", "C"],
+        )
+        self.assertEqual(generated.read_text(), original.replace("2\n\n\n\nX.\n\n\n\n.X", "2\nX.\n\n .X"))
+        self.assertIn("2\n\n\n\nX.", manual.read_text())
+        self.assertIn("2\n\n\n\nX.", changed_source.read_text())
 
     def test_statement_images_are_committed_and_existing_images_retry(self):
         cfg = Config([JudgeConfig("leetcode", handle="alice")])
