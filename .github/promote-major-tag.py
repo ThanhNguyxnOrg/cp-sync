@@ -56,11 +56,11 @@ def promote(repository, release, request=api):
     sha = target["sha"]
     if current is None:
         request(f"{prefix}/git/refs", method="POST", body={"ref": alias_ref, "sha": sha})
-    elif current == target:
+    elif current["type"] == "commit" and current["sha"] == sha:
         print(f"{alias} already points to {tag} ({sha})")
         return
     else:
-        request(f"{prefix}/git/refs/tags/{alias}", method="PATCH", body={"sha": sha, "force": False})
+        request(f"{prefix}/git/refs/tags/{alias}", method="PATCH", body={"sha": sha, "force": True})
     print(f"Promoted {alias} to {tag} ({sha})")
 
 
