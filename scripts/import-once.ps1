@@ -9,6 +9,8 @@
   Nothing is scheduled; run it again later to pick up new submissions.
 
   SPOJ and VNOJ sign-ins stay in dedicated browser profiles under %LOCALAPPDATA%\cp-sync\profiles.
+  With -CdpUrl, cp-sync instead attaches to a Chrome or Edge you started yourself with
+  --remote-debugging-port on a separate --user-data-dir, and uses the sign-in in that window.
   DMOJ uses DMOJ_TOKEN or a masked token prompt instead. The script does not save the token.
   cp-sync does not solve or bypass access challenges.
 
@@ -27,7 +29,8 @@ param(
     [switch]$Headless,
     [switch]$NoPush,
     [string]$DmojHandle = "",
-    [ValidateSet("chromium", "chrome", "chrome-beta", "msedge", "msedge-beta")][string]$Browser
+    [ValidateSet("chromium", "chrome", "chrome-beta", "msedge", "msedge-beta")][string]$Browser,
+    [string]$CdpUrl = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -110,7 +113,11 @@ if (-not (Test-Path $Python)) { & py -3 -m venv (Join-Path $Tool "venv"); Check 
 & $Python -m pip install --quiet --upgrade "$Package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync install"
 $Channel = ""
 $BrowserArgs = @()
-if ($SpojHandle -or $VnojHandle) {
+if ($CdpUrl -and $Browser) { throw "Pass either -Browser or -CdpUrl, not both." }
+if ($CdpUrl -and $CdpUrl -notmatch '^(http|ws)://(127\.0\.0\.1|localhost|\[::1\]):\d+(/.*)?$') {
+    throw "-CdpUrl must be a local address such as http://127.0.0.1:9222."
+}
+if (($SpojHandle -or $VnojHandle) -and -not $CdpUrl) {
     if (-not $Browser -and -not [Console]::IsInputRedirected) {
         $Installed = @(& $Python -m cp_sync.browser --list-channels); Check "Detect installed browsers"
         if ($Installed.Count) {
@@ -166,7 +173,12 @@ foreach ($Name in $Judges.Keys) {
     )
     if ($Name -eq "dmoj") { $Lines += "statement_image_limit: 0" }
     $Lines += @("judges:", "  ${Name}:", "    handle: '$($Judge.Handle)'", "    mode: best")
-    if ($Judge.Login) {
+    if ($Judge.Login -and $CdpUrl) {
+        Step "Sign in to $Name as $($Judge.Handle) in your own browser"
+        Write-Host "Open $($Judge.Login) in the browser listening on $CdpUrl and sign in, then press Enter here."
+        [void](Read-Host "Press Enter when signed in")
+        $Lines += "    browser_cdp_url: '$CdpUrl'"
+    } elseif ($Judge.Login) {
         $ProfileDir = Join-Path $Tool "profiles\$Name"
         if ($Channel) { $ProfileDir += "-$Channel" }
         Step "Sign in to $Name as $($Judge.Handle)"

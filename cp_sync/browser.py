@@ -43,14 +43,18 @@ def github_hosted():
 class BrowserSession:
     """Requests-like session backed by the user's own persistent browser profile."""
 
-    def __init__(self, profile, *, headless=True, channel="", launcher=None):
+    def __init__(self, profile="", *, headless=True, channel="", cdp_url="", launcher=None):
         if github_hosted():
             raise SyncError("browser_profile is for local or self-hosted runs only")
-        self.profile = Path(os.path.expandvars(profile)).expanduser()
-        if not self.profile.is_dir():
-            raise SyncError(f"browser profile directory not found: {self.profile}")
+        self.cdp_url = cdp_url
+        self.profile = None
+        if not cdp_url:
+            self.profile = Path(os.path.expandvars(profile)).expanduser()
+            if not self.profile.is_dir():
+                raise SyncError(f"browser profile directory not found: {self.profile}")
         self.headless = headless
-        self.launcher = launcher or partial(launch_profile, channel=channel)
+        self.launcher = launcher or (partial(attach_browser, cdp_url) if cdp_url
+                                     else partial(launch_profile, channel=channel))
         self.context = None
         self.page = None
         self.headers = {}
@@ -58,7 +62,10 @@ class BrowserSession:
     def open(self):
         if self.context is None:
             self.context = self.launcher(self.profile, self.headless)
-            self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
+            if self.cdp_url:
+                self.page = self.context.new_page()
+            else:
+                self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
             atexit.register(self.close)
         return self.context
 
@@ -66,7 +73,11 @@ class BrowserSession:
         context, self.context = self.context, None
         if context is not None:
             try:
-                context.close()
+                if self.cdp_url:
+                    self.page.close()
+                    context.detach()
+                else:
+                    context.close()
             except Exception:
                 pass
 
@@ -113,10 +124,43 @@ def launch_profile(profile, headless, *, channel=""):
         raise SyncError(f"could not open the browser profile; {install} and close other browsers using it") from None
 
 
+class AttachedContext:
+    """The default context of a browser the user started; cp-sync only opens and closes its own tab."""
+
+    def __init__(self, playwright, browser):
+        self.playwright = playwright
+        self.browser = browser
+        self.context = browser.contexts[0] if browser.contexts else browser.new_context()
+        self.request = self.context.request
+
+    def new_page(self):
+        return self.context.new_page()
+
+    def detach(self):
+        self.playwright.stop()
+
+
+def attach_browser(cdp_url, profile=None, headless=None):
+    if github_hosted():
+        raise SyncError("browser_cdp_url is for local or self-hosted runs only")
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        raise SyncError("browser_cdp_url needs Playwright: pip install 'cp-sync[browser]'") from None
+    playwright = sync_playwright().start()
+    try:
+        browser = playwright.chromium.connect_over_cdp(cdp_url)
+    except Exception:
+        playwright.stop()
+        raise SyncError(f"could not attach to the browser at {cdp_url}; start it with --remote-debugging-port") from None
+    return AttachedContext(playwright, browser)
+
+
 def browser_http(judge, interval, launcher=None):
     http = HTTP(interval)
     http.session = BrowserSession(judge.browser_profile, headless=judge.browser_headless,
-                                  channel=judge.browser_channel, launcher=launcher)
+                                  channel=judge.browser_channel, cdp_url=judge.browser_cdp_url,
+                                  launcher=launcher)
     return http
 
 

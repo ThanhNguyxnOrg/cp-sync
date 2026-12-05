@@ -290,7 +290,7 @@ def run(git, config, *, dry_run=False, adapters=None):
         cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
         try:
             factory = (adapters or ADAPTERS)[judge.name]
-            if judge.browser_profile:
+            if judge.browser_profile or judge.browser_cdp_url:
                 adapter = factory(judge, browser_http(judge, getattr(factory, "interval", 1.1)))
             else:
                 adapter = factory(judge)

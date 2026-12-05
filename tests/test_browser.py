@@ -124,3 +124,53 @@ class BrowserProfileTest(unittest.TestCase):
             self.assertEqual(login([self.profile, "https://www.spoj.com/login/", "--channel", "msedge"]), 0)
             launch.assert_called_once_with(self.profile, headless=False, channel="msedge")
             self.assertTrue(context.closed)
+
+
+class FakeAttached:
+    def __init__(self, responses):
+        self.page = FakePage(responses)
+        self.page.close = Mock()
+        self.detach = Mock()
+
+    def new_page(self):
+        return self.page
+
+
+class AttachedBrowserTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"RUNNER_ENVIRONMENT": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_uses_own_tab_and_leaves_browser_open(self):
+        attached = FakeAttached([FakeResponse(body=b"ok")])
+        judge = JudgeConfig("vnoj", handle="alice", browser_cdp_url="http://127.0.0.1:9222")
+        http = browser_http(judge, 0, launcher=lambda *_: attached)
+        self.assertEqual(http.session.request("GET", "https://oj.vnoi.info/").text, "ok")
+        http.session.close()
+        attached.page.close.assert_called_once()
+        attached.detach.assert_called_once()
+        adapter = ADAPTERS["vnoj"](judge, http)
+        self.assertNotIn("Cookie", adapter.headers)
+
+    def test_cdp_url_validation(self):
+        folder = Path(tempfile.mkdtemp())
+        config = folder / "cp-sync.yml"
+        cases = {
+            "http://127.0.0.1:9222": None,
+            "http://example.com:9222": "must be a local",
+        }
+        for url, error in cases.items():
+            config.write_text(f"judges:\n  spoj:\n    handle: alice\n    browser_cdp_url: '{url}'\n")
+            if error:
+                with self.assertRaisesRegex(SyncError, error):
+                    load(config)
+            else:
+                self.assertEqual(load(config).judges[0].browser_cdp_url, url)
+        config.write_text("judges:\n  spoj:\n    handle: alice\n    browser_cdp_url: 'http://localhost:9222'\n"
+                          "    browser_profile: dedicated\n")
+        with self.assertRaisesRegex(SyncError, "cannot be combined"):
+            load(config)
+        config.write_text("judges:\n  codeforces:\n    handle: alice\n    browser_cdp_url: 'http://localhost:9222'\n")
+        with self.assertRaisesRegex(SyncError, "only for SPOJ and VNOJ"):
+            load(config)
