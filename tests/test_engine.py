@@ -270,12 +270,12 @@ class EngineTests(unittest.TestCase):
 
     def test_leetcode_keeps_unknown_languages_with_the_same_extension_apart(self):
         config = Config([JudgeConfig("leetcode", handle="alice", mode="latest-per-language")])
-        feeds = {"leetcode": [record("leetcode", 1, 1700000000, language="COBOL"),
-                              record("leetcode", 2, 1700000001, language="Fortran")]}
+        feeds = {"leetcode": [record("leetcode", 1, 1700000000, language="Example Lang One"),
+                              record("leetcode", 2, 1700000001, language="Example Lang Two")]}
         self.assertEqual(self.execute(config, feeds), 2)
         folder = self.work / "platforms/leetcode/problem-problem"
-        self.assertTrue((folder / "solution-cobol.txt").is_file())
-        self.assertTrue((folder / "solution-fortran.txt").is_file())
+        self.assertTrue((folder / "solution-example-lang-one.txt").is_file())
+        self.assertTrue((folder / "solution-example-lang-two.txt").is_file())
 
     def test_rejects_colliding_slots_even_in_preview_or_with_identical_source(self):
         judge = JudgeConfig("aizu", handle="alice", mode="all-accepted", path_template="archive/solution.cpp")

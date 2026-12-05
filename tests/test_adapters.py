@@ -195,6 +195,39 @@ class AdaptersTest(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(language(label)[1], ext)
 
+    def test_hackerrank_environment_language_extensions(self):
+        for ext, labels in {
+            "adb": ("Ada",), "sh": ("BASH",), "c": ("C",), "clj": ("Clojure",),
+            "cs": ("C#",), "cpp": ("C++", "C++14", "C++20", "C++23"),
+            "cob": ("COBOL",), "coffee": ("Coffeescript",), "lisp": ("Common Lisp (SBCL)", "commonlisp"),
+            "d": ("D",), "sql": ("DB2", "Microsoft SQL", "MySQL", "ORACLE", "PostgreSQL"),
+            "ex": ("Elixir",), "erl": ("Erlang",), "fs": ("F#", "fsharp"), "f90": ("Fortran",),
+            "m": ("GNU Octave", "Objective-C", "objectivec"), "go": ("Go",),
+            "groovy": ("Groovy",), "hack": ("Hack",), "hs": ("Haskell",),
+            "java": ("Java", "Java 8", "Java 15", "Java 17", "Java 21"),
+            "js": ("Javascript", "nodejs"), "jl": ("Julia",), "kt": ("Kotlin",),
+            "lol": ("LOLCODE",), "lua": ("Lua",), "nim": ("Nim",), "ml": ("OCaml",),
+            "pas": ("PASCAL",), "pl": ("Perl",), "php": ("PHP",),
+            "py": ("PyPy", "PyPy 3", "Python", "Python 3"),
+            "r": ("R",), "rkt": ("RACKET",), "rb": ("Ruby",), "rs": ("RUST",),
+            "scala": ("Scala",), "st": ("Smalltalk",), "swift": ("Swift",), "tcl": ("Tcl",),
+            "txt": ("Text", "Plain Text"), "ts": ("TypeScript",), "vb": ("VB.NET", "visualbasic"),
+            "v": ("Verilog",), "ws": ("Whitespace",), "bf": ("Brainf88k", "Brainfuck"),
+        }.items():
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertEqual(language(label)[1], ext)
+        self.assertEqual(language("Plain Text"), ("text", "txt"))
+
+    def test_additional_leetcode_codeforces_and_atcoder_language_labels(self):
+        for label, expected in [
+            ("Pandas", ("python", "py")), ("MS SQL Server", ("sql", "sql")),
+            ("Oracle SQL", ("sql", "sql")), ("D (dmd)", ("d", "d")),
+            ("GNU C11", ("c", "c")), ("GNU Guile", ("scheme", "scm")),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(language(label), expected)
+
     def leetcode(self, signed_in="alice"):
         graphql = "https://leetcode.com/graphql/"
 
