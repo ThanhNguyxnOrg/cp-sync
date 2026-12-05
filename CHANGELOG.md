@@ -171,3 +171,20 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - docs: reflect released v1 importers ([daf3b49](https://github.com/ThanhNguyxnOrg/cp-sync/commit/daf3b4906e855a39e6fc740258dba4edcade7e71))
 
+## [1.7.0] - 2026-12-05
+
+### Features
+
+- let users choose an installed browser for sign-in ([c95e9ce](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c95e9cea8068655dd807738ee8d866d680e2b9e0))
+- attach to a user-started browser over local CDP for SPOJ and VNOJ ([f8ab3ce](https://github.com/ThanhNguyxnOrg/cp-sync/commit/f8ab3ce33986ca4d00650509eb47bb7cac75eb50))
+
+### Bug Fixes and Performance
+
+- add safe Kattis history 403 diagnostics ([7e6f611](https://github.com/ThanhNguyxnOrg/cp-sync/commit/7e6f6114d32c3dedf5534f4e089577dfad139550))
+- skip the VNOJ cookie when attached to a browser ([259c0ed](https://github.com/ThanhNguyxnOrg/cp-sync/commit/259c0edb4a62019066ba11bc922244dd4d73e043))
+
+### Other changes
+
+- docs: link one-time local import guide from README ([0711b77](https://github.com/ThanhNguyxnOrg/cp-sync/commit/0711b77ef265e1c19263041f3e5628fe0557953a))
+- docs: document browser CDP attach and installed browser choice ([fefdbe6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/fefdbe65f23e92656e8fdd02a64c2cb6d4bbe8b6))
+
