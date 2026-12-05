@@ -58,3 +58,10 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - preserve Codeforces example line breaks ([9648f2d](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9648f2dffcdf2ccfbbbbb904eaa0592e89e58140))
 
+## [1.2.4] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- render clean English AtCoder statements ([461e67c](https://github.com/ThanhNguyxnOrg/cp-sync/commit/461e67cfd3e57d5da3990d0b3185042c13e860c8))
+- use a compatible User-Agent for AtCoder source ([c675b38](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c675b38a575bd6330226478b741dd7251e971217))
+
