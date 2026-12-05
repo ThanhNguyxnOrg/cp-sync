@@ -215,6 +215,8 @@ judges:
 
 No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
 
+To use installed Chrome or Edge instead, add `--channel chrome` or `--channel msedge` to the sign-in command and set `browser_channel` to the same value in YAML. The beta channels are `chrome-beta` and `msedge-beta`. Use a new profile directory when switching browsers. Skip the Chromium download when selecting an installed browser, but still install the Playwright extra.
+
 <a id="windows-one-time-import-for-spoj-and-vnoj"></a>
 <a id="windows-one-time-import"></a>
 
@@ -241,6 +243,12 @@ Download [`import-once.sh`](../scripts/import-once.sh) from the stable `v1` tag:
 curl -fsSLo import-once.sh https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.sh
 bash import-once.sh --archive owner/archive-repo --spoj-handle spoj-username --vnoj-handle vnoj-username --dmoj-handle dmoj-username
 ```
+
+### Choosing a browser for SPOJ or VNOJ
+
+Bundled Chromium is the default. When you run an importer interactively and it finds Chrome or Edge in its standard installation location, it offers a numbered menu; press Enter to keep Chromium. You can also append `-Browser chrome` (PowerShell) or `--browser chrome` (Bash). The other choices are `chromium`, `chrome-beta`, `msedge` and `msedge-beta`. Selecting an installed browser skips the bundled Chromium download.
+
+Each judge and browser gets its own cp-sync profile. Selecting the same browser you use every day does not reuse its signed-in session: browsers can lock the active profile, Chrome restricts automation of its default data directory, and stored cookies may be encrypted for a specific browser installation. Sign in to the dedicated profile the first time. The importer does not attach to existing browser sessions.
 
 ### Credentials and publishing
 

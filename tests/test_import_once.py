@@ -159,6 +159,17 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
             ["import-spoj.yml", True], ["import-vnoj.yml", True], ["import-vnoj.yml", False],
         ])
 
+    def test_installed_browser_uses_its_own_profile_without_downloading_chromium(self):
+        self.run_import(handles=("-SpojHandle", "alice", "-Browser", "chrome"), no_push=True)
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertNotIn(["playwright", "install", "chromium"], calls)
+        self.assertIn(
+            ["cp_sync.browser", str(self.tool / "profiles" / "spoj-chrome"), "https://www.spoj.com/login/",
+             "--channel", "chrome"],
+            calls,
+        )
+        self.assertIn("browser_channel: 'chrome'", (self.tool / "import-spoj.yml").read_text())
+
 
 @unittest.skipUnless(PWSH and os.name == "posix", "requires PowerShell and POSIX command fixtures")
 class ImportOnceTests(ImportOnceChecks, unittest.TestCase):
@@ -173,7 +184,10 @@ class ImportOnceTests(ImportOnceChecks, unittest.TestCase):
 @unittest.skipUnless(BASH and os.name == "posix", "requires Bash and POSIX command fixtures")
 class BashImportOnceTests(ImportOnceChecks, unittest.TestCase):
     def import_command(self, handles, no_push):
-        names = {"-SpojHandle": "--spoj-handle", "-VnojHandle": "--vnoj-handle", "-DmojHandle": "--dmoj-handle"}
+        names = {
+            "-SpojHandle": "--spoj-handle", "-VnojHandle": "--vnoj-handle", "-DmojHandle": "--dmoj-handle",
+            "-Browser": "--browser",
+        }
         return [
             BASH, str(SCRIPT.with_suffix(".sh")), "--archive", "owner/archive", "--directory", str(self.local),
             *(names.get(handle, handle) for handle in handles), "--author-name", "Archive Owner",

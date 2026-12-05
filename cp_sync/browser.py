@@ -1,12 +1,15 @@
+import argparse
 import atexit
 import os
 import sys
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import requests
 from requests.structures import CaseInsensitiveDict
 
+from .config import BROWSER_CHANNELS
 from .http import HTTP
 from .model import SyncError
 
@@ -40,14 +43,14 @@ def github_hosted():
 class BrowserSession:
     """Requests-like session backed by the user's own persistent browser profile."""
 
-    def __init__(self, profile, *, headless=True, launcher=None):
+    def __init__(self, profile, *, headless=True, channel="", launcher=None):
         if github_hosted():
             raise SyncError("browser_profile is for local or self-hosted runs only")
         self.profile = Path(os.path.expandvars(profile)).expanduser()
         if not self.profile.is_dir():
             raise SyncError(f"browser profile directory not found: {self.profile}")
         self.headless = headless
-        self.launcher = launcher or launch_profile
+        self.launcher = launcher or partial(launch_profile, channel=channel)
         self.context = None
         self.page = None
         self.headers = {}
@@ -91,39 +94,79 @@ class BrowserSession:
             raise requests.ConnectionError(str(error)) from None
 
 
-def launch_profile(profile, headless):
+def launch_profile(profile, headless, *, channel=""):
+    if github_hosted():
+        raise SyncError("browser_profile is for local or self-hosted runs only")
+    if channel and channel not in BROWSER_CHANNELS:
+        raise SyncError(f"browser_channel must be one of {', '.join(BROWSER_CHANNELS)}")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        raise SyncError("browser_profile needs Playwright: pip install 'cp-sync[browser]' "
-                        "and python -m playwright install chromium") from None
+        raise SyncError("browser_profile needs Playwright: pip install 'cp-sync[browser]'") from None
     playwright = sync_playwright().start()
     try:
-        return playwright.chromium.launch_persistent_context(str(profile), headless=headless)
+        options = {"channel": channel} if channel else {}
+        return playwright.chromium.launch_persistent_context(str(profile), headless=headless, **options)
     except Exception:
         playwright.stop()
-        raise SyncError("could not open the browser profile; close other browsers using it") from None
+        install = f"confirm {channel} is installed" if channel else "run python -m playwright install chromium"
+        raise SyncError(f"could not open the browser profile; {install} and close other browsers using it") from None
 
 
 def browser_http(judge, interval, launcher=None):
     http = HTTP(interval)
-    http.session = BrowserSession(judge.browser_profile, headless=judge.browser_headless, launcher=launcher)
+    http.session = BrowserSession(judge.browser_profile, headless=judge.browser_headless,
+                                  channel=judge.browser_channel, launcher=launcher)
     return http
+
+
+def installed_channels():
+    if sys.platform == "win32":
+        roots = [Path(os.environ[key]) for key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)")
+                 if os.environ.get(key)]
+        locations = ("Google/Chrome/Application/chrome.exe", "Google/Chrome Beta/Application/chrome.exe",
+                     "Microsoft/Edge/Application/msedge.exe", "Microsoft/Edge Beta/Application/msedge.exe")
+    elif sys.platform == "darwin":
+        roots = [Path("/Applications")]
+        names = ("Google Chrome", "Google Chrome Beta", "Microsoft Edge", "Microsoft Edge Beta")
+        locations = [f"{name}.app/Contents/MacOS/{name}" for name in names]
+    else:
+        roots = [Path("/opt")]
+        locations = ("google/chrome/chrome", "google/chrome-beta/chrome",
+                     "microsoft/msedge/msedge", "microsoft/msedge-beta/msedge")
+    return [channel for channel, location in zip(BROWSER_CHANNELS, locations)
+            if any((root / location).is_file() for root in roots)]
 
 
 def login(argv=None):
     """Open the profile in a visible window so the user can sign in to the judge by hand."""
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 2:
-        print("usage: python -m cp_sync.browser <profile-dir> <judge-url>", file=sys.stderr)
-        return 2
-    profile = Path(os.path.expandvars(args[0])).expanduser()
-    profile.mkdir(parents=True, exist_ok=True)
-    context = launch_profile(profile, headless=False)
-    page = context.pages[0] if context.pages else context.new_page()
-    page.goto(args[1])
-    input("Sign in in the browser window, then press Enter here to save the profile... ")
-    context.close()
+    parser = argparse.ArgumentParser(description=login.__doc__)
+    parser.add_argument("profile_dir", nargs="?")
+    parser.add_argument("judge_url", nargs="?")
+    parser.add_argument("--channel", choices=BROWSER_CHANNELS, default="")
+    parser.add_argument("--list-channels", action="store_true", help="list detected Chrome and Edge installations")
+    args = parser.parse_args(argv)
+    if args.list_channels:
+        for channel in installed_channels():
+            print(channel)
+        return 0
+    if not args.profile_dir or not args.judge_url:
+        parser.error("profile_dir and judge_url are required")
+    profile = Path(os.path.expandvars(args.profile_dir)).expanduser()
+    try:
+        if github_hosted():
+            raise SyncError("browser_profile is for local or self-hosted runs only")
+        profile.mkdir(parents=True, exist_ok=True)
+        context = launch_profile(profile, headless=False, channel=args.channel)
+    except SyncError as error:
+        print(f"cp-sync: {error}", file=sys.stderr)
+        return 1
+    try:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto(args.judge_url)
+        input("Sign in in the browser window, then press Enter here to save the profile... ")
+    finally:
+        context.close()
     return 0
 
 

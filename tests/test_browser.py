@@ -1,10 +1,11 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from cp_sync.browser import BrowserSession, browser_http
-from cp_sync.config import JudgeConfig
+from cp_sync.browser import BrowserSession, browser_http, login
+from cp_sync.config import JudgeConfig, load
 from cp_sync.http import HTTPError
 from cp_sync.judges import ADAPTERS
 from cp_sync.model import SyncError
@@ -94,3 +95,32 @@ class BrowserProfileTest(unittest.TestCase):
     def test_missing_profile_directory(self):
         with self.assertRaises(SyncError):
             BrowserSession(os.path.join(self.profile, "missing"))
+
+    def test_browser_channel_requires_profile_and_supported_channel(self):
+        config = Path(self.profile) / "cp-sync.yml"
+        config.write_text("judges:\n  spoj:\n    handle: alice\n    browser_channel: chrome\n")
+        with self.assertRaisesRegex(SyncError, "requires browser_profile"):
+            load(config)
+        with config.open("a") as handle:
+            handle.write("    browser_profile: dedicated\n")
+        self.assertEqual(load(config).judges[0].browser_channel, "chrome")
+        config.write_text(config.read_text().replace("chrome", "custom"))
+        with self.assertRaisesRegex(SyncError, "browser_channel must be one of"):
+            load(config)
+
+    def test_preview_and_login_launch_with_same_channel(self):
+        context = FakeContext([FakeResponse()])
+        playwright = Mock()
+        playwright.sync_playwright.return_value.start.return_value.chromium.launch_persistent_context.return_value = (
+            context
+        )
+        with patch.dict("sys.modules", {"playwright.sync_api": playwright}), patch("builtins.input"):
+            judge = JudgeConfig("spoj", handle="alice", browser_profile=self.profile, browser_channel="msedge")
+            http = browser_http(judge, 0)
+            http.session.open()
+            launch = playwright.sync_playwright.return_value.start.return_value.chromium.launch_persistent_context
+            launch.assert_called_once_with(self.profile, headless=True, channel="msedge")
+            launch.reset_mock()
+            self.assertEqual(login([self.profile, "https://www.spoj.com/login/", "--channel", "msedge"]), 0)
+            launch.assert_called_once_with(self.profile, headless=False, channel="msedge")
+            self.assertTrue(context.closed)
