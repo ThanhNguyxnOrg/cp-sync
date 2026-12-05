@@ -102,7 +102,9 @@ jobs:
       - name: Verify the published action wrote and pushed the live submission
         run: |
           test "$(git -C consumer rev-list --count HEAD)" = 2
-          test "$(git -C consumer log -1 --format='%aI %cI')" = '2022-08-27T09:49:37+00:00 2022-08-27T09:49:37+00:00'
+          for role in author committer; do
+            git -C consumer cat-file commit HEAD | grep -E "^$role .* 1661593777 [+]0000$"
+          done
           test -s consumer/platforms/aizu/alds1-3-b/6923757.c
           test -s consumer/platforms/aizu/alds1-3-b/README.md
           test "$(git -C consumer rev-parse HEAD)" = "$(git --git-dir="$RUNNER_TEMP/consumer.git" rev-parse main)"
