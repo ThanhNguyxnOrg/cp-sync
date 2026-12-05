@@ -126,3 +126,22 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - format AtCoder contest task labels in commit subjects ([e33bd9a](https://github.com/ThanhNguyxnOrg/cp-sync/commit/e33bd9a0665caa3151303369cb21a0b34dc73265))
 - open a pull request instead of pushing to main in import script ([abe6b20](https://github.com/ThanhNguyxnOrg/cp-sync/commit/abe6b2067635ca1001e2154ec072b74f37a6f5b8))
 
+## [1.6.0] - 2026-12-05
+
+### Features
+
+- include DMOJ in the Windows one-time import ([e54b428](https://github.com/ThanhNguyxnOrg/cp-sync/commit/e54b428aa6b3f35c2369a70e4fa113dda13a9f69))
+- add cross-platform local submission imports ([1d75240](https://github.com/ThanhNguyxnOrg/cp-sync/commit/1d75240b5f8e68a9f3857331c9520129c0724275))
+
+### Bug Fixes and Performance
+
+- archive structured problem statements ([7f4c9e2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/7f4c9e22699b92c680da83484ea042865bdf950d))
+
+### Other changes
+
+- docs: document Kattis setup ([7c75688](https://github.com/ThanhNguyxnOrg/cp-sync/commit/7c75688ffe3e61e2582c2c58633e5b60d91b5aa4))
+- docs: clarify DMOJ token and cookie configuration ([c438b76](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c438b76852cb5362d3653a315d89e694cb983dc8))
+- docs: clarify one-time SPOJ and VNOJ imports ([dffa12f](https://github.com/ThanhNguyxnOrg/cp-sync/commit/dffa12f8b48d265434b3af6bcb990f4162d81c6a))
+- docs: use the stable v1 import script ([bde7bfb](https://github.com/ThanhNguyxnOrg/cp-sync/commit/bde7bfbbc2d97a94b5b933ae76e63f51b38c9373))
+- docs(codechef): explain exact recent activity timestamps ([f6341c6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/f6341c6bdead79d026d14dca52fa10d2b7b90984))
+
