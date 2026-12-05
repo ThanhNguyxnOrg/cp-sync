@@ -46,3 +46,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - prefer accepted programs over plain-text answers ([687b235](https://github.com/ThanhNguyxnOrg/cp-sync/commit/687b235f9d0fdc666ef20d40eee30b4d640abeb4))
 
+## [1.2.2] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- remove verified superseded text answers ([aca86f7](https://github.com/ThanhNguyxnOrg/cp-sync/commit/aca86f7933f7a6e87daf5107ee4ccb915ff684c6))
+
