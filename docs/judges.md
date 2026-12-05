@@ -206,14 +206,14 @@ judges:
 
 No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
 
-**Windows one-time import:** [`scripts/import-once.ps1`](../scripts/import-once.ps1) does all of the above in one go. It installs cp-sync with the browser extra, clones your archive, opens a sign-in window per judge, previews, archives, and pushes after you confirm:
+**Windows one-time import:** [`scripts/import-once.ps1`](../scripts/import-once.ps1) installs cp-sync with the browser extra, clones your archive, opens a sign-in window per judge, previews, and creates local archive commits. If you confirm publishing, it pushes a new `cp-sync/import-<yyyyMMdd-HHmmss>` branch and opens a pull request, not a direct push to the base branch:
 
 ```powershell
 iwr https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.ps1 -OutFile import-once.ps1
 powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive <owner>/<archive-repo> -SpojHandle <spoj-username> -VnojHandle <vnoj-username>
 ```
 
-Omit `-SpojHandle` or `-VnojHandle` to import only one judge. Pass `-NoPush` to review the commits before pushing them yourself.
+Omit `-SpojHandle` or `-VnojHandle` to import only one judge. The pull request targets `main` by default; use `-Branch <base>` to choose another target. If GitHub CLI (`gh`) is unavailable, not signed in, or cannot open the pull request, the script prints a comparison URL so you can open it yourself. Pass `-NoPush` to keep the import branch local and get instructions for publishing it later. Review the changes before merging.
 
 ## Verify a first run
 
