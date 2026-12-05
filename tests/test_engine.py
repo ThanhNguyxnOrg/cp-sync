@@ -9,10 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cp_sync.cli import main
-from cp_sync.config import Config, JudgeConfig, load
+from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
 from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
+from cp_sync.presentation import submission_summary
 
 
 class FixtureAdapter:
@@ -117,6 +118,29 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(self.execute(config, {"codeforces": [item]}, dry_run=True), 0)
         self.assertIn("Would archive public metadata for codeforces submission 1", output.getvalue())
         self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_each_judge_puts_its_problem_code_before_the_title(self):
+        cases = {
+            "leetcode": ("LeetCode", "two-sum", "1", {"problem_index": "0001"}),
+            "codeforces": ("Codeforces", "1950-A", "1950A", {"contest_id": "1950", "problem_index": "A"}),
+            "atcoder": ("AtCoder", "abc300_a", "abc300_a", {}),
+            "hackerrank": ("HackerRank", "30-arrays", "30-arrays", {}),
+            "dmoj": ("DMOJ", "ccc24j1", "ccc24j1", {}),
+            "vnoj": ("VNOJ", "nkflow", "nkflow", {}),
+            "cses": ("CSES", "1068", "1068", {}),
+            "aizu": ("Aizu", "ITP1_1_A", "ITP1_1_A", {}),
+            "library-checker": ("Library Checker", "aplusb", "aplusb", {}),
+            "yukicoder": ("yukicoder", "3823", "3823", {}),
+            "kattis": ("Kattis", "hello", "hello", {}),
+            "timus": ("Timus", "1000", "1000", {}),
+            "spoj": ("SPOJ", "TEST", "TEST", {}),
+            "codechef": ("CodeChef", "FLOW001", "FLOW001", {}),
+        }
+        self.assertEqual(set(cases), set(JUDGES))
+        for judge, (label, problem_id, code, fields) in cases.items():
+            with self.subTest(judge=judge):
+                item = record(judge, 1, 1700000000, problem_id=problem_id, **fields)
+                self.assertEqual(submission_summary(item), f"[{label}] {code}. Problem")
 
     def test_git_and_state_preserve_the_utc_instant_from_an_explicit_offset(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", mode="all-accepted")])
