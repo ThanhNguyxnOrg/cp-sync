@@ -264,14 +264,14 @@ def run(git, config, *, dry_run=False, adapters=None):
             paths.add(statement.relative_to(git.root).as_posix())
         entries[slot] = {
             "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
-            "judge": judge.name,
+            "judge": judge.name, "submitted_at": item.submitted_at.isoformat(),
         }
         write(solution, solution_text(item, judge.solution_header))
         write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
         if stats:
             write_stats(stats, state)
             paths.add(config.stats_readme)
-        git.commit(message, sorted(paths), item.submitted_at.isoformat(), config)
+        git.commit(message, sorted(paths), item.submitted_at, config)
         writes += 1
     print(f"{'Would archive' if dry_run else 'Archived'} {sum(counts.values())} submission(s)")
     return writes

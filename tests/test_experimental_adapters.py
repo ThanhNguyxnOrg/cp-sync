@@ -35,7 +35,7 @@ class WebFixtureHTTP(FixtureHTTP):
 
 
 class ExperimentalAdaptersTest(unittest.TestCase):
-    def adapter(self, name, fixtures, handle="alice", timezone="UTC"):
+    def adapter(self, name, fixtures, handle="alice", timezone=None):
         secrets = patch.dict(os.environ, {
             "KATTIS_TOKEN": "fixture", "TIMUS_PASSWORD": "fixture",
             "SPOJ_PASSWORD": "fixture", "CODECHEF_COOKIE": "session=fixture",
@@ -99,7 +99,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             (source, response("<form></form>", "text/html")),
             (request(source, method="POST", data={"Action": "getsubmit", "JudgeID": "7", "Password": "fixture"}),
              response("int main() {}", "application/octet-stream")),
-        ], handle="7", timezone="Asia/Yekaterinburg")
+        ], handle="7")
         first, second = adapter.list_submissions()
         self.assertEqual([i.submission_id for i in (first, second)], ["98", "96"])
         self.assertEqual(first.submitted_at.isoformat(), "2025-05-04T15:15:22+00:00")

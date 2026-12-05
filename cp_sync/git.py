@@ -2,7 +2,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from .model import SyncError
+from .model import SyncError, timestamp
 
 
 class Git:
@@ -40,10 +40,11 @@ class Git:
         return probe
 
     def commit(self, message, paths, date, config):
+        git_date = f"@{int(timestamp(date).timestamp())} +0000"
         self.run("add", "--", *paths)
         self.run("commit", "--no-gpg-sign", "-m", message, "--", *paths, env={
-            "GIT_AUTHOR_DATE": date,
-            "GIT_COMMITTER_DATE": date,
+            "GIT_AUTHOR_DATE": git_date,
+            "GIT_COMMITTER_DATE": git_date,
             "GIT_AUTHOR_NAME": config.author_name,
             "GIT_AUTHOR_EMAIL": config.author_email,
             "GIT_COMMITTER_NAME": config.committer_name or config.author_name,

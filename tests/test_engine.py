@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -93,6 +94,18 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(self.execute(config, {"codeforces": [item]}, dry_run=True), 0)
         self.assertIn("Would archive public metadata for codeforces submission 1", output.getvalue())
         self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_git_and_state_preserve_the_utc_instant_from_an_explicit_offset(self):
+        settings = Config([JudgeConfig("atcoder", handle="alice")])
+        item = record("atcoder", 1, 1700000000,
+                      submitted_at=datetime.fromisoformat("2025-05-04T00:30:00.123456+09:00"))
+        self.assertEqual(self.execute(settings, {"atcoder": [item]}), 1)
+        raw = self.git.run("cat-file", "commit", "HEAD").splitlines()
+        for key in ("author", "committer"):
+            self.assertTrue(next(line for line in raw if line.startswith(key + " ")).endswith(" 1746286200 +0000"))
+        state = json.loads((self.work / settings.state_file).read_text())
+        entry = next(iter(state["archives"].values()))["1"]
+        self.assertEqual(entry["submitted_at"], "2025-05-03T15:30:00.123456+00:00")
 
     def test_latest_modes_respect_date_filter_custom_paths_and_cli_dry_run(self):
         settings = self.root / "settings.yml"

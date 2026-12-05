@@ -9,15 +9,15 @@ class SyncError(Exception):
     pass
 
 
-def timestamp(value):
+def timestamp(value, *, default_timezone=UTC):
     if isinstance(value, (int, float)) or str(value).isdigit():
         result = datetime.fromtimestamp(float(value), UTC)
     else:
         result = datetime.fromisoformat(str(value))
-        result = result.replace(tzinfo=result.tzinfo or UTC).astimezone(UTC)
+        result = result.replace(tzinfo=result.tzinfo or default_timezone).astimezone(UTC)
     if result.timestamp() <= 0:
         raise ValueError("submission timestamp must be positive")
-    return result.replace(microsecond=0)
+    return result
 
 
 def slug(value):
@@ -119,6 +119,9 @@ class Submission:
     statement: str | None = None
     verdict: str = "accepted"
     problem_metadata: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.submitted_at = timestamp(self.submitted_at)
 
     def fields(self, mode, handle):
         lang, ext = language(self.language)

@@ -6,7 +6,7 @@ Archive your competitive programming submissions on GitHub without leaving a bro
 
 1. Copy the workflow below to `.github/workflows/cp-sync.yml` in your archive repository. **No `cp-sync.yml` config file is needed.** The example uses the `v1` release ref; it requires that release to exist. You can pin a published immutable tag or commit SHA instead.
 2. In **Settings → Secrets and variables → Actions**, create the [repository variables and secrets](docs/judges.md#repository-variables-and-secrets) for the judges you use. A non-empty handle variable enables its judge. Leave everything else unset.
-3. In **Actions → Sync competitive programming submissions**, manually run with **Preview without committing** selected. Check the planned paths, then run again without preview. The schedule runs at 02:00 UTC from the default branch; omit `schedule` until you are ready for scheduled writes.
+3. In **Actions → Sync competitive programming submissions**, manually run with **Preview without committing** selected. Check the planned paths, then run again without preview. Omit `schedule` until you are ready for scheduled writes.
 
 <details>
 <summary>Copy the workflow</summary>
@@ -22,7 +22,7 @@ on:
         type: boolean
         default: true
   schedule:
-    - cron: '0 2 * * *'
+    - cron: '20 0 * * *'
 
 permissions:
   contents: write
@@ -78,6 +78,12 @@ jobs:
 </details>
 
 The same workflow is available as [`examples/sync.yml`](examples/sync.yml).
+
+### Schedule and timestamps
+
+The example schedules a run at **00:20 UTC every day** on the default branch: shortly after LeetCode's 00:00 UTC daily rollover and off the top of the hour, when GitHub Actions is more likely to delay scheduled runs. Codeforces and AtCoder contests end at different times, so no daily cron matches them all. This workflow archives submissions, not newly published problems with no submissions. To change the schedule, edit `on.schedule[].cron` in your workflow (for example, `'35 15 * * *'` for 15:35 UTC daily), add another cron entry, or use **Run workflow** after a contest. Scheduled runs can start late.
+
+The workflow time does not affect submission dates. Both Git dates use the judge's original UTC instant at Git's whole-second precision (stored with offset `+0000`). New state entries retain the source timestamp as ISO 8601 UTC, including fractional seconds when provided.
 
 The workflow checks out a real branch, uses GitHub's built-in token with `contents: write`, and serializes runs. The token must be allowed to push to that branch; if it is protected, use a dedicated archive branch or set `push: 'false'` and run locally. Only run this action with credentials in a trusted workflow and checkout, never on untrusted pull-request contents. Use a private archive unless you intend to publish your solutions and have permission. Set `CP_SYNC_STATEMENTS` to `false` before publishing if you cannot redistribute problem text.
 
@@ -142,7 +148,7 @@ Settings on each judge:
 | `credentials` | Judge defaults | Map credential keys to **environment variable names**, never values (e.g. `credentials: {session: PERSONAL_LC_SESSION}`). Keys and default names are listed in the [judge guide](docs/judges.md). |
 | `base_url` | Judge default | HTTPS origin with no path. Intended for trusted DMOJ-family installations; never send a session cookie to an origin you do not control or trust. |
 | `contests` | `[]` | Additional HackerRank contest slugs. Practice (`master`) is always included. |
-| `timezone` | `UTC` | IANA zone for timezone-less timestamps from CSES, Kattis, Timus, SPOJ, and CodeChef. For judges added through action inputs alone, Timus defaults to `Asia/Yekaterinburg` and CodeChef to `Asia/Kolkata`. Match the judge's displayed timezone; explicit offsets take precedence. |
+| `timezone` | `UTC`; Timus: `Asia/Yekaterinburg`; CodeChef: `Asia/Kolkata` | IANA zone for timezone-less timestamps from CSES, Kattis, Timus, SPOJ, and CodeChef. Match the judge's displayed timezone; explicit offsets take precedence. AtCoder uses Unix time, and yukicoder's timezone-less timestamps are interpreted as Japan Standard Time. |
 | `legacy_commit_prefix` | Disabled | LeetCode-only migration in a latest mode. See below. |
 | `public_only` | `false` | Codeforces-only, requires dry-run. Uses unsigned public APIs and previews accepted submission metadata; never downloads or writes code. |
 

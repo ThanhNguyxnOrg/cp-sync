@@ -86,7 +86,7 @@ class CSES(Adapter):
                 when = datetime.fromisoformat(raw)
             except ValueError:
                 when = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
-            when = timestamp(when.replace(tzinfo=when.tzinfo or self.zone))
+            when = timestamp(when, default_timezone=self.zone)
         except ValueError as error:
             raise SyncError(f"cses: unsupported original timestamp for submission {sid}") from error
         elapsed = fields.get("runtime")
