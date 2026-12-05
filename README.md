@@ -1,5 +1,9 @@
 # Competitive Programming Sync
 
+<p align="center">
+  <img src=".github/assets/banner.png" alt="cp-sync: archive competitive programming submissions with their original timestamps">
+</p>
+
 Archive your competitive programming submissions on GitHub without leaving a browser extension or computer running. By default only Accepted submissions are eligible. Each archived submission gets its own commit with **both Git timestamps set to the original submission time**. A submission discovered later is appended to the branch with its original date; existing Git history is not rewritten. See [judge setup and coverage](docs/judges.md) before enabling an adapter.
 
 ## Quick start on GitHub

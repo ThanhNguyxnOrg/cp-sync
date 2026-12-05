@@ -2,7 +2,7 @@ name: Competitive Programming Sync
 description: Archive judge submissions with their original timestamps and configurable Git commits.
 branding:
   icon: git-commit
-  color: blue
+  color: purple
 inputs:
   config:
     description: Optional YAML path relative to the workspace. An existing cp-sync.yml is used if omitted.
