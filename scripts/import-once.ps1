@@ -1,20 +1,19 @@
 <#
 .SYNOPSIS
-  One-time import of your SPOJ and/or VNOJ submissions into a GitHub archive, from your own Windows machine.
+  One-time import of your SPOJ, VNOJ, and/or DMOJ submissions into a GitHub archive, from your own Windows machine.
 
 .DESCRIPTION
-  Installs cp-sync with the optional browser extra, clones (or updates) your archive repository, opens a
-  browser window per judge so you can sign in yourself, previews the import, then archives every accepted
-  submission (one best solution per problem with a README statement) as commits dated at submission time.
+  Installs cp-sync, clones (or updates) your archive repository, previews the import, then archives the
+  best accepted solution per problem with a README statement as commits dated at submission time.
   After confirmation, it pushes an import branch and opens a pull request or prints a link to open one.
   Nothing is scheduled; run it again later to pick up new submissions.
 
-  Your sign-in stays in a dedicated browser profile under %LOCALAPPDATA%\cp-sync\profiles. No cookie or
-  password is copied anywhere. cp-sync does not solve or bypass access challenges: if a judge answers with
-  a Cloudflare challenge or HTTP 403, that judge is skipped.
+  SPOJ and VNOJ sign-ins stay in dedicated browser profiles under %LOCALAPPDATA%\cp-sync\profiles.
+  DMOJ uses DMOJ_TOKEN or a masked token prompt instead. The script does not save the token.
+  cp-sync does not solve or bypass access challenges.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File import-once.ps1 -Archive you/competitive-programming -SpojHandle you -VnojHandle you
+  powershell -ExecutionPolicy Bypass -File import-once.ps1 -Archive you/competitive-programming -SpojHandle you -VnojHandle you -DmojHandle you
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Archive,
@@ -26,7 +25,8 @@ param(
     [string]$AuthorEmail = "",
     [string]$Ref = "v1",
     [switch]$Headless,
-    [switch]$NoPush
+    [switch]$NoPush,
+    [string]$DmojHandle = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -53,8 +53,9 @@ function Publish-Import([string]$Archive, [string]$Branch, [string]$ImportBranch
         try {
             & gh auth status --hostname github.com *> $null
             if ($LASTEXITCODE -eq 0) {
+                $Title = if ($DmojHandle) { "Import competitive programming submissions" } else { "Import SPOJ/VNOJ submissions" }
                 & gh pr create --repo $Archive --base $Branch --head $ImportBranch `
-                    --title "Import SPOJ/VNOJ submissions" `
+                    --title $Title `
                     --body "One-time cp-sync import. Review the archived solutions, statements, and submission timestamps before merging."
                 if ($LASTEXITCODE -eq 0) { return }
             }
@@ -68,8 +69,31 @@ function Publish-Import([string]$Archive, [string]$Branch, [string]$ImportBranch
 $Judges = [ordered]@{}
 if ($SpojHandle) { $Judges["spoj"] = @{ Handle = $SpojHandle; Login = "https://www.spoj.com/login/" } }
 if ($VnojHandle) { $Judges["vnoj"] = @{ Handle = $VnojHandle; Login = "https://oj.vnoi.info/accounts/login/" } }
-if (-not $Judges.Count) { throw "Pass -SpojHandle and/or -VnojHandle (your username on the judge, not the display name)." }
+if ($DmojHandle) { $Judges["dmoj"] = @{ Handle = $DmojHandle } }
+if (-not $Judges.Count) { throw "Pass at least one of -SpojHandle, -VnojHandle, or -DmojHandle (your username on the judge, not the display name)." }
 if ($Archive -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { throw "-Archive must look like owner/repository." }
+
+$DmojToken = $null
+if ($DmojHandle -and [string]::IsNullOrWhiteSpace($env:DMOJ_TOKEN)) {
+    $DmojToken = Read-Host "DMOJ API token for $DmojHandle (Edit Profile; omit the Bearer prefix)" -AsSecureString
+    if (-not $DmojToken.Length) { throw "DMOJ requires an API token. Get it from https://dmoj.ca/edit/profile/." }
+}
+
+function Invoke-Sync([string]$Name, [switch]$Preview) {
+    $ArgsForSync = @("-m", "cp_sync", "--config", $Configs[$Name], "--workspace", $Directory)
+    if ($Preview) { $ArgsForSync += "--dry-run" }
+    if ($Name -eq "dmoj" -and $null -ne $DmojToken) {
+        $PreviousToken = $env:DMOJ_TOKEN
+        try {
+            $env:DMOJ_TOKEN = [System.Net.NetworkCredential]::new("", $DmojToken).Password
+            & $Python @ArgsForSync; Check "DMOJ sync"
+        } finally {
+            $env:DMOJ_TOKEN = $PreviousToken
+        }
+    } else {
+        & $Python @ArgsForSync; Check "$Name sync"
+    }
+}
 
 Step "Checking Python 3.11+ and Git"
 & py -3 -c "import sys; sys.exit(sys.version_info < (3, 11))"
@@ -78,11 +102,12 @@ if ($LASTEXITCODE -ne 0) { throw "Install Python 3.11+ from https://www.python.o
 
 $Tool = Join-Path $env:LOCALAPPDATA "cp-sync"
 $Python = Join-Path $Tool "venv\Scripts\python.exe"
-Step "Installing cp-sync ($Ref) and Chromium into $Tool"
+$Package = if ($SpojHandle -or $VnojHandle) { "cp-sync[browser]" } else { "cp-sync" }
+Step "Installing $Package ($Ref) into $Tool"
 if (-not (Test-Path $Python)) { & py -3 -m venv (Join-Path $Tool "venv"); Check "venv creation" }
 & $Python -m pip install --quiet --upgrade pip; Check "pip upgrade"
-& $Python -m pip install --quiet --upgrade "cp-sync[browser] @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync install"
-& $Python -m playwright install chromium; Check "Chromium install"
+& $Python -m pip install --quiet --upgrade "$Package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync install"
+if ($SpojHandle -or $VnojHandle) { & $Python -m playwright install chromium; Check "Chromium install" }
 
 Step "Preparing $Archive in $Directory"
 if (-not (Test-Path (Join-Path $Directory ".git"))) {
@@ -106,29 +131,31 @@ if (-not $AuthorName -or -not $AuthorEmail) {
 $Configs = [ordered]@{}
 foreach ($Name in $Judges.Keys) {
     $Judge = $Judges[$Name]
-    $ProfileDir = Join-Path $Tool "profiles\$Name"
-    Step "Sign in to $Name as $($Judge.Handle)"
-    Write-Host "A browser window opens. Sign in (complete any check yourself), then come back here and press Enter."
-    Write-Host "If you are already signed in from a previous run, just press Enter."
-    & $Python -m cp_sync.browser $ProfileDir $Judge.Login; Check "Browser sign-in"
-
     $Config = Join-Path $Tool "import-$Name.yml"
-    @(
+    $Lines = @(
         "author_name: '$($AuthorName -replace "'", "''")'"
         "author_email: '$AuthorEmail'"
-        "judges:"
-        "  ${Name}:"
-        "    handle: '$($Judge.Handle)'"
-        "    mode: best"
-        "    browser_profile: '$ProfileDir'"
-        "    browser_headless: $(if ($Headless) { 'true' } else { 'false' })"
-    ) -join "`n" | ForEach-Object { [IO.File]::WriteAllText($Config, "$_`n", [Text.UTF8Encoding]::new($false)) }
+    )
+    if ($Name -eq "dmoj") { $Lines += "statement_image_limit: 0" }
+    $Lines += @("judges:", "  ${Name}:", "    handle: '$($Judge.Handle)'", "    mode: best")
+    if ($Judge.Login) {
+        $ProfileDir = Join-Path $Tool "profiles\$Name"
+        Step "Sign in to $Name as $($Judge.Handle)"
+        Write-Host "A browser window opens. Sign in (complete any check yourself), then come back here and press Enter."
+        Write-Host "If you are already signed in from a previous run, just press Enter."
+        & $Python -m cp_sync.browser $ProfileDir $Judge.Login; Check "Browser sign-in"
+        $Lines += @(
+            "    browser_profile: '$ProfileDir'"
+            "    browser_headless: $(if ($Headless) { 'true' } else { 'false' })"
+        )
+    }
+    [IO.File]::WriteAllText($Config, ($Lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
     $Configs[$Name] = $Config
 }
 
 Step "Preview (nothing is written yet)"
 foreach ($Name in $Configs.Keys) {
-    & $Python -m cp_sync --config $Configs[$Name] --workspace $Directory --dry-run; Check "Preview"
+    Invoke-Sync $Name -Preview
 }
 Write-Host "`nCheck the 'Would archive platforms/<judge>/...' lines above. A Cloudflare challenge or HTTP 403 warning means that judge was skipped."
 if (-not (Confirm "Archive these submissions now?")) { Write-Host "Stopped. No submissions were archived."; exit 0 }
@@ -136,7 +163,7 @@ if (-not (Confirm "Archive these submissions now?")) { Write-Host "Stopped. No s
 $Before = git rev-parse HEAD
 Step "Archiving (one local commit per submission)"
 foreach ($Name in $Configs.Keys) {
-    & $Python -m cp_sync --config $Configs[$Name] --workspace $Directory; Check "Archive"
+    Invoke-Sync $Name
 }
 $New = @(git rev-list "$Before..HEAD")
 Write-Host "`n$($New.Count) new commit(s):"
