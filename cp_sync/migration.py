@@ -197,6 +197,7 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
     changes = set()
     moves = {}
     statements = {}
+    refresh_statements = set()
     cache = {}
     budget = [config.migration_match_limit]
     cursors = state.setdefault("migration", {})
@@ -228,11 +229,15 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
         if judge.write_statement:
             statement = folder / "README.md"
             file = git.path(statement.as_posix())
-            if not file.exists() or (statement.as_posix() in refresh and
-                                     '<div class="challenge-body-html">' in file.read_text(encoding="utf-8")):
+            target = statement.as_posix()
+            exists = file.exists()
+            if not exists or (target in refresh and
+                              '<div class="challenge-body-html">' in file.read_text(encoding="utf-8")):
                 item = found.get(winner) or next(iter(found.values()), None) or legacy_problem(folder, judge, adapter)
                 if item:
-                    statements[statement.as_posix()] = item
+                    statements[target] = item
+                    if exists:
+                        refresh_statements.add(target)
                 else:
                     print(f"{judge.name}: cannot identify problem for {statement.as_posix()}")
     for rows in archives.values():
@@ -254,13 +259,15 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
     if not dry_run:
         apply_moves(git, moves)
     lookup_done = rendered = 0
-    readmes = ordered_after(statements, cursor.get("statement", ""))
+    readmes = ordered_after(refresh_statements, cursor.get("statement_refresh", "")) + ordered_after(
+        statements.keys() - refresh_statements, cursor.get("statement", ""),
+    )
     for target in readmes[:config.migration_statement_limit]:
         item = statements[target]
         if getattr(adapter, "statements_paused", False):
             break
         lookup_done += 1
-        cursor["statement"] = target
+        cursor["statement_refresh" if target in refresh_statements else "statement"] = target
         try:
             problem = item.statement or adapter.statement(item)
             text = render_statement(item, problem) if problem else None
@@ -301,7 +308,8 @@ def migrate_archive(git, config, *, dry_run=False, adapters=None):
         refresh = {path for path in paths.split("\0") if path.endswith("/README.md")}
     changes = set()
     failures = set()
-    for judge in config.judges:
+    judges = sorted(config.judges, key=lambda judge: judge.name != "hackerrank") if refresh else config.judges
+    for judge in judges:
         try:
             adapter = (adapters or ADAPTERS)[judge.name](replace(judge, since=None, verdicts=("all",)))
             items = list(adapter.list_submissions())
