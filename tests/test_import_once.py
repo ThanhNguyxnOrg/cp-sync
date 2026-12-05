@@ -9,10 +9,10 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "import-once.ps1"
 PWSH = shutil.which("pwsh")
+BASH = shutil.which("bash")
 
 
-@unittest.skipUnless(PWSH and os.name == "posix", "requires PowerShell and POSIX command fixtures")
-class ImportOnceTests(unittest.TestCase):
+class ImportOnceChecks:
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -30,7 +30,7 @@ class ImportOnceTests(unittest.TestCase):
             "GIT_COMMITTER_NAME": "Archive Owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid",
             "GIT_TERMINAL_PROMPT": "0", "LOCALAPPDATA": str(root),
             "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}", "GH_TEST_LOG": str(self.gh_log),
-            "SYNC_TEST_LOG": str(self.sync_log),
+            "SYNC_TEST_LOG": str(self.sync_log), "XDG_DATA_HOME": str(root),
         }
         self.git("init", "--bare", "-b", "main", str(self.remote))
         self.git("clone", str(self.remote), str(self.local))
@@ -49,7 +49,7 @@ Path(os.environ["GH_TEST_LOG"]).write_text(json.dumps(args))
 """)
         python = root / "cp-sync" / "venv" / "Scripts" / "python.exe"
         python.parent.mkdir(parents=True)
-        self.executable(python, """import json, os, subprocess, sys
+        fixture = """import json, os, subprocess, sys
 if sys.argv[1] == "-m":
     args = sys.argv[2:]
     if args[0] == "cp_sync":
@@ -57,11 +57,20 @@ if sys.argv[1] == "-m":
                 os.environ.get("DMOJ_TOKEN") == "fixture-token"]
     with open(os.environ["SYNC_TEST_LOG"], "a") as log:
         log.write(json.dumps(args) + "\\n")
+if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" in sys.argv:
+    judge = os.path.basename(sys.argv[4]).removeprefix("import-").removesuffix(".yml")
+    print(f"Would archive platforms/{judge}/test/solution.py")
+    if judge == os.environ.get("SYNC_TEST_BLOCKED"):
+        print(f"WARNING: {judge}: Cloudflare challenge; source downloads are paused for this run")
 if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
     submitted = "2025-05-04T18:00:00+00:00"
     subprocess.run(["git", "commit", "--allow-empty", "-m", "Archived submission"], check=True,
                    env=os.environ | dict(GIT_AUTHOR_DATE=submitted, GIT_COMMITTER_DATE=submitted))
-""")
+"""
+        self.executable(python, fixture)
+        bash_python = self.tool / "venv" / "bin" / "python"
+        bash_python.parent.mkdir()
+        self.executable(bash_python, fixture)
 
     @staticmethod
     def executable(path, body):
@@ -72,15 +81,14 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
         return subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def run_import(self, *, auth_exit=0, no_push=False, handles=("-SpojHandle", "alice"), token=None):
+    def run_import(self, *, auth_exit=0, no_push=False, handles=("-SpojHandle", "alice"), token=None,
+                   blocked=None, answers="y\ny\n"):
         env = self.env | {"GH_TEST_AUTH_EXIT": str(auth_exit)}
         if token is not None:
             env["DMOJ_TOKEN"] = token
-        result = subprocess.run([
-            PWSH, "-NoProfile", "-File", str(SCRIPT), "-Archive", "owner/archive",
-            "-Directory", str(self.local), *handles, "-AuthorName", "Archive Owner",
-            "-AuthorEmail", "owner@example.invalid", *(["-NoPush"] if no_push else []),
-        ], env=env, input="y\ny\n",
+        if blocked is not None:
+            env["SYNC_TEST_BLOCKED"] = blocked
+        result = subprocess.run(self.import_command(handles, no_push), env=env, input=answers,
             capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         branch = self.git("branch", "--show-current", cwd=self.local)
@@ -141,3 +149,41 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
             ["import-spoj.yml", True], ["import-vnoj.yml", True], ["import-dmoj.yml", True],
             ["import-spoj.yml", False], ["import-vnoj.yml", False], ["import-dmoj.yml", False],
         ])
+
+    def test_challenged_judge_is_not_retried_after_preview(self):
+        self.run_import(
+            no_push=True, handles=("-SpojHandle", "alice", "-VnojHandle", "bob"), blocked="spoj",
+        )
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertEqual([call[1:3] for call in calls if call[0] == "cp_sync"], [
+            ["import-spoj.yml", True], ["import-vnoj.yml", True], ["import-vnoj.yml", False],
+        ])
+
+
+@unittest.skipUnless(PWSH and os.name == "posix", "requires PowerShell and POSIX command fixtures")
+class ImportOnceTests(ImportOnceChecks, unittest.TestCase):
+    def import_command(self, handles, no_push):
+        return [
+            PWSH, "-NoProfile", "-File", str(SCRIPT), "-Archive", "owner/archive",
+            "-Directory", str(self.local), *handles, "-AuthorName", "Archive Owner",
+            "-AuthorEmail", "owner@example.invalid", *(["-NoPush"] if no_push else []),
+        ]
+
+
+@unittest.skipUnless(BASH and os.name == "posix", "requires Bash and POSIX command fixtures")
+class BashImportOnceTests(ImportOnceChecks, unittest.TestCase):
+    def import_command(self, handles, no_push):
+        names = {"-SpojHandle": "--spoj-handle", "-VnojHandle": "--vnoj-handle", "-DmojHandle": "--dmoj-handle"}
+        return [
+            BASH, str(SCRIPT.with_suffix(".sh")), "--archive", "owner/archive", "--directory", str(self.local),
+            *(names.get(handle, handle) for handle in handles), "--author-name", "Archive Owner",
+            "--author-email", "owner@example.invalid", *(["--no-push"] if no_push else []),
+        ]
+
+    def test_prompted_token_is_used_without_echoing_or_saving_it(self):
+        _, stdout = self.run_import(
+            handles=("-DmojHandle", "alice"), no_push=True, answers="fixture-token\ny\n",
+        )
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertEqual([call[-1] for call in calls if call[0] == "cp_sync"], [True, True])
+        self.assertNotIn("fixture-token", stdout + (self.tool / "import-dmoj.yml").read_text())
