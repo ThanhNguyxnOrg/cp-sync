@@ -20,8 +20,10 @@ class AtCoder(Adapter):
 
     def list_submissions(self):
         cursor = int(self.config.since.timestamp()) if self.config.since else 0
-        names = {item["id"]: item["name"] for item in self.http.json(INDEX + "/resources/problems.json")
-                 if item.get("name")}
+        problems = self.http.json(INDEX + "/resources/problems.json")
+        names = {item["id"]: item["name"] for item in problems if item.get("name")}
+        indices = {(item.get("contest_id"), item["id"]): item["problem_index"]
+                   for item in problems if item.get("problem_index")}
         seen = set()
         while True:
             batch = self.http.json(
@@ -43,7 +45,8 @@ class AtCoder(Adapter):
                 yield Submission(
                     self.config.name, sid, problem, names.get(problem, problem), date, item["language"],
                     f"{base}/submissions/{urlpart(sid)}", f"{base}/tasks/{urlpart(problem)}",
-                    contest_id=contest, runtime=item.get("execution_time"), verdict=verdict,
+                    contest_id=contest, problem_index=indices.get((contest, problem), ""),
+                    runtime=item.get("execution_time"), verdict=verdict,
                 )
             if len(batch) < 500:
                 return

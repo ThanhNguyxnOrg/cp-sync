@@ -222,7 +222,7 @@ class EngineTests(unittest.TestCase):
         cases = {
             "leetcode": ("LeetCode", "two-sum", "1", {"problem_index": "0001"}),
             "codeforces": ("Codeforces", "1950-A", "1950A", {"contest_id": "1950", "problem_index": "A"}),
-            "atcoder": ("AtCoder", "abc300_a", "abc300_a", {}),
+            "atcoder": ("AtCoder", "abc300_a", "ABC300 A", {"contest_id": "abc300"}),
             "hackerrank": ("HackerRank", "30-arrays", "30-arrays", {}),
             "dmoj": ("DMOJ", "ccc24j1", "ccc24j1", {}),
             "vnoj": ("VNOJ", "nkflow", "nkflow", {}),
@@ -240,6 +240,27 @@ class EngineTests(unittest.TestCase):
             with self.subTest(judge=judge):
                 item = record(judge, 1, 1700000000, problem_id=problem_id, **fields)
                 self.assertEqual(submission_summary(item), f"[{label}] {code}. Problem")
+
+    def test_atcoder_commit_subject_uses_contest_and_task_label(self):
+        settings = Config([JudgeConfig("atcoder", handle="alice")])
+        cases = [
+            ("abc487", "abc487_g", "", "D///v///s///ble", "ABC487 G"),
+            ("arc232", "arc232_a", "", "Two in the Range", "ARC232 A"),
+            ("cf17-final", "cf17_final_i", "", "Full Tournament", "CF17-FINAL I"),
+            ("arc058", "arc058_a", "C", "Iroha's Obsession", "ARC058 C"),
+            ("abs", "abc086_a", "", "Product", "abc086_a"),
+        ]
+        records = [
+            record("atcoder", i, 1700000000 + i, contest_id=contest, problem_id=problem,
+                   problem_index=index, problem_name=title, runtime=135)
+            for i, (contest, problem, index, title, _) in enumerate(cases)
+        ]
+        self.assertEqual(self.execute(settings, {"atcoder": records}), len(cases))
+        log = self.git.run("log", "--reverse", "--format=%s", f"HEAD~{len(cases)}..HEAD")
+        self.assertEqual(log.splitlines(), [
+            f"[AtCoder] {label}. {title} - Runtime 135 ms" for _, _, _, title, label in cases
+        ])
+        self.assertTrue((self.work / "platforms/atcoder/abc487-g-d-v-s-ble/solution.cpp").is_file())
 
     def test_spoj_best_solution_from_authenticated_status(self):
         base = SPOJ.base_url
