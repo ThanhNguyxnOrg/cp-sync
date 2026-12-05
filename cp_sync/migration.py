@@ -16,6 +16,7 @@ from .engine import (
     rank,
     read_checkpoint,
     text_rank_override,
+    verified_text_answer,
     warn_judge_failure,
     write,
 )
@@ -141,19 +142,19 @@ def moves_for_folder(git, judge, paths, found):
     return winner, moves
 
 
-def apply_moves(git, moves):
-    if not moves:
+def apply_moves(git, moves, removals):
+    if not moves and not removals:
         return
-    sources, destinations = zip(*[(git.path(old.as_posix()), git.path(new.as_posix()))
-                                  for old, new in moves.items()])
     with TemporaryDirectory(dir=git.root) as directory:
-        files = [Path(directory) / str(index) for index in range(len(sources))]
+        files = {p: Path(directory) / str(i) for i, p in enumerate(sorted(moves.keys() | removals))}
         staged, placed = [], []
         try:
-            for source, temporary in zip(sources, files):
+            for old, temporary in files.items():
+                source = git.path(old.as_posix())
                 source.rename(temporary)
                 staged.append((source, temporary))
-            for temporary, destination in zip(files, destinations):
+            for old, new in moves.items():
+                temporary, destination = files[old], git.path(new.as_posix())
                 temporary.rename(destination)
                 placed.append((temporary, destination))
         except OSError:
@@ -203,6 +204,7 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
     folders = migration_folders(git, judge, owned, tracked)
     changes = set()
     moves = {}
+    removals = set()
     statements = {}
     refresh_statements = set()
     cache = {}
@@ -221,6 +223,14 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
         if before != budget[0]:
             cursor["match"] = folder_name
         winner, folder_moves = moves_for_folder(git, judge, paths, found)
+        discarded = set()
+        if winner is not None and language(found[winner].language)[0] != "text":
+            for path, item in found.items():
+                if (path != winner and language(item.language)[0] == "text" and path.suffix.casefold() == ".txt"
+                        and verified_text_answer(git.path(path.as_posix()), item, adapter)):
+                    discarded.add(path)
+                    folder_moves.pop(path, None)
+        removals.update(discarded)
         moves.update(folder_moves)
         if winner is None and found:
             deferred += 1
@@ -228,6 +238,8 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
             print(f"{judge.name}: keeping unmatched solution {path.as_posix()}")
             remaining += 1
         for path, item in found.items():
+            if path in discarded:
+                continue
             target = folder_moves.get(path, path)
             if target.stem == f"solution-{item.submission_id}" or path == winner:
                 adopted.append(("all-accepted", path, item))
@@ -248,8 +260,11 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
                 else:
                     print(f"{judge.name}: cannot identify problem for {statement.as_posix()}")
     for rows in archives.values():
-        for row in rows.values():
-            if (old := Path(row["path"])) in moves:
+        for slot, row in list(rows.items()):
+            old = Path(row["path"])
+            if old in removals:
+                del rows[slot]
+            elif old in moves:
                 row["path"] = moves[old].as_posix()
     for mode, path, item in adopted:
         entries = archives.setdefault(scope(judge, adapter, mode), {})
@@ -263,8 +278,11 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
     for old, new in moves.items():
         changes.update((old.as_posix(), new.as_posix()))
         print(f"{'Would move' if dry_run else 'Moving'} {old.as_posix()} -> {new.as_posix()}")
+    for path in sorted(removals):
+        changes.add(path.as_posix())
+        print(f"{'Would remove' if dry_run else 'Removing'} superseded text answer {path.as_posix()}")
     if not dry_run:
-        apply_moves(git, moves)
+        apply_moves(git, moves, removals)
     lookup_done = rendered = 0
     readmes = ordered_after(refresh_statements, cursor.get("statement_refresh", "")) + ordered_after(
         statements.keys() - refresh_statements, cursor.get("statement", ""),
@@ -296,7 +314,8 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
             print(f"{judge.name}: statement unavailable for {target}; will retry")
     if cursor:
         cursors[key] = cursor
-    print(f"{judge.name}: migration moves={len(moves)}, unmatched={remaining}, deferred folders={deferred}, "
+    print(f"{judge.name}: migration moves={len(moves)}, text answers removed={len(removals)}, "
+          f"unmatched={remaining}, deferred folders={deferred}, "
           f"statement candidates={len(readmes)}, statement attempts={lookup_done}, statements rendered={rendered}, "
           f"LeetCode content lookups={config.migration_match_limit - budget[0]}")
     return changes
