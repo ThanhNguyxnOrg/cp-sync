@@ -2,6 +2,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -26,6 +27,7 @@ ACTION_CREDENTIALS = {
     "codechef": {"cookie": "cookie"},
 }
 JUDGE_TIMEZONES = {"timus": "Asia/Yekaterinburg", "codechef": "Asia/Kolkata"}
+BROWSER_CHANNELS = ("chrome", "chrome-beta", "msedge", "msedge-beta")
 
 
 def keys(data, allowed, label):
@@ -60,6 +62,8 @@ class JudgeConfig:
     verdicts: tuple[str, ...] = ("accepted",)
     browser_profile: str = ""
     browser_headless: bool = True
+    browser_channel: str = ""
+    browser_cdp_url: str = ""
 
     def __post_init__(self):
         if self.timezone is None:
@@ -190,7 +194,7 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError("public_only is supported only for Codeforces")
         for field_name in (
             "handle", "handle_env", "path_template", "commit_message", "base_url", "mode", "timezone",
-            "legacy_commit_prefix", "browser_profile",
+            "legacy_commit_prefix", "browser_profile", "browser_channel", "browser_cdp_url",
         ):
             if not isinstance(getattr(judge, field_name), str):
                 raise SyncError(f"{name}.{field_name} must be a string")
@@ -202,6 +206,19 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError(f"{name}.handle is required")
         if judge.browser_profile and name not in ("spoj", "vnoj"):
             raise SyncError("browser_profile is supported only for SPOJ and VNOJ")
+        if judge.browser_cdp_url:
+            if name not in ("spoj", "vnoj"):
+                raise SyncError("browser_cdp_url is supported only for SPOJ and VNOJ")
+            if judge.browser_profile or judge.browser_channel:
+                raise SyncError("browser_cdp_url cannot be combined with browser_profile or browser_channel")
+            cdp = urlsplit(judge.browser_cdp_url)
+            if cdp.scheme not in ("http", "ws") or cdp.hostname not in ("127.0.0.1", "localhost", "::1"):
+                raise SyncError("browser_cdp_url must be a local http:// or ws:// address such as http://127.0.0.1:9222")
+        if judge.browser_channel:
+            if not judge.browser_profile:
+                raise SyncError("browser_channel requires browser_profile")
+            if judge.browser_channel not in BROWSER_CHANNELS:
+                raise SyncError(f"browser_channel must be one of {', '.join(BROWSER_CHANNELS)}")
         if judge.legacy_commit_prefix and (
             name != "leetcode" or judge.mode not in ("latest", "latest-per-language")
         ):

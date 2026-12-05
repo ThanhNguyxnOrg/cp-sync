@@ -62,7 +62,7 @@ If preview finds no submissions, check that the handle variable is set, that you
 
 ## One-time local import
 
-Import existing SPOJ, VNOJ, or DMOJ submissions without setting up recurring sync. The [one-time local import guide](docs/judges.md#one-time-local-import) has setup steps and commands for Windows (PowerShell) and macOS/Linux (Bash).
+Import existing SPOJ, VNOJ, or DMOJ submissions without setting up recurring sync. The [one-time local import guide](docs/judges.md#one-time-local-import) has commands for Windows (PowerShell) and macOS/Linux (Bash), including how to choose Chrome or Edge for SPOJ and VNOJ sign-in.
 
 ## CLI
 
@@ -166,6 +166,8 @@ Settings on each judge:
 | `solution_header` | `false` | Add metadata in language-appropriate comments. Unknown or unsupported languages retain unmodified source; existing managed solutions are not rewritten just to add headers. |
 | `credentials` | Judge defaults | Map credential keys to **environment variable names**, never values (e.g. `credentials: {session: PERSONAL_LC_SESSION}`). Keys and default names are listed in the [judge guide](docs/judges.md). |
 | `browser_profile` | Disabled | SPOJ and VNOJ only: opt in to a dedicated browser profile for [local or self-hosted runs](docs/judges.md#optional-browser-profile-for-spoj-and-vnoj-local-or-self-hosted). |
+| `browser_channel` | Bundled Chromium | With `browser_profile`, choose an installed `chrome`, `chrome-beta`, `msedge`, or `msedge-beta`. |
+| `browser_cdp_url` | Disabled | SPOJ and VNOJ only: attach to a local browser you started with `--remote-debugging-port` ([guide](docs/judges.md#attaching-to-a-browser-you-started)). Cannot be combined with `browser_profile`. |
 | `browser_headless` | `true` | In browser-profile mode, set to `false` to show the browser window during sync. |
 | `base_url` | Judge default | HTTPS origin with no path. Intended for trusted DMOJ-family installations; never send a session cookie to an origin you do not control or trust. |
 | `contests` | `[]` | Additional HackerRank contest slugs. Practice (`master`) is always included. |

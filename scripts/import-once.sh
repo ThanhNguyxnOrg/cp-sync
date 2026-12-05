@@ -4,7 +4,8 @@ set -euo pipefail
 
 usage() {
     printf '%s\n' 'Usage: bash import-once.sh --archive OWNER/REPO [--spoj-handle USER] [--vnoj-handle USER] [--dmoj-handle USER]' \
-        'Options: --directory PATH, --branch BASE, --author-name NAME, --author-email EMAIL, --ref REF, --headless, --no-push'
+        'Options: --directory PATH, --branch BASE, --author-name NAME, --author-email EMAIL, --ref REF, --headless, --no-push' \
+        'Browser: --browser chromium|chrome|chrome-beta|msedge|msedge-beta, or --cdp-url http://127.0.0.1:9222'
 }
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -19,13 +20,13 @@ yaml_string() {
 }
 
 archive= directory= branch=main author_name= author_email= ref=v1
-spoj_handle= vnoj_handle= dmoj_handle= headless=false no_push=false
+spoj_handle= vnoj_handle= dmoj_handle= headless=false no_push=false browser= cdp_url=
 while (($#)); do
     case $1 in
         -h|--help) usage; exit 0 ;;
         --headless) headless=true; shift ;;
         --no-push) no_push=true; shift ;;
-        --archive|--directory|--branch|--author-name|--author-email|--ref|--spoj-handle|--vnoj-handle|--dmoj-handle)
+        --archive|--directory|--branch|--author-name|--author-email|--ref|--spoj-handle|--vnoj-handle|--dmoj-handle|--browser|--cdp-url)
             (($# >= 2)) && [[ -n $2 && $2 != --* ]] || die "Missing value for $1."
             option=${1#--}
             printf -v "${option//-/_}" '%s' "$2"
@@ -35,6 +36,13 @@ while (($#)); do
 done
 [[ $archive =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "--archive must look like owner/repository."
 [[ -n $spoj_handle || -n $vnoj_handle || -n $dmoj_handle ]] || die "Pass at least one judge handle."
+case $browser in
+    ''|chromium|chrome|chrome-beta|msedge|msedge-beta) ;;
+    *) die "Choose chromium, chrome, chrome-beta, msedge, or msedge-beta for --browser." ;;
+esac
+[[ -z $cdp_url || -z $browser ]] || die "Pass either --browser or --cdp-url, not both."
+[[ -z $cdp_url || $cdp_url =~ ^(http|ws)://(127\.0\.0\.1|localhost|\[::1\]):[0-9]+(/.*)?$ ]] ||
+    die "--cdp-url must be a local address such as http://127.0.0.1:9222."
 git check-ref-format --branch "$branch" >/dev/null
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || die "Install Python 3.11 or later."
 
@@ -46,7 +54,27 @@ if [[ -n $spoj_handle || -n $vnoj_handle ]]; then package='cp-sync[browser]'; fi
 step "Installing $package ($ref) into $tool"
 [[ -x $python ]] || python3 -m venv "$tool/venv"
 "$python" -m pip install --quiet --upgrade "$package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$ref"
-if [[ $package != cp-sync ]]; then "$python" -m playwright install chromium; fi
+channel=
+if [[ $package != cp-sync && -z $cdp_url ]]; then
+    if [[ -z $browser && -t 0 ]]; then
+        installed=$("$python" -m cp_sync.browser --list-channels)
+        if [[ -n $installed ]]; then
+            choices=(chromium)
+            while IFS= read -r choice; do choices+=("$choice"); done <<< "$installed"
+            printf '%s\n' 'Choose a browser for the dedicated cp-sync profile:'
+            for i in "${!choices[@]}"; do printf '  %s. %s\n' "$((i+1))" "${choices[i]}"; done
+            read -r -p 'Browser [1]: ' choice
+            choice=${choice:-1}
+            [[ $choice =~ ^[1-5]$ && $choice -le ${#choices[@]} ]] || die "Choose a browser number from the list."
+            browser=${choices[choice-1]}
+        fi
+    fi
+    if [[ -n $browser && $browser != chromium ]]; then
+        channel=$browser
+    else
+        "$python" -m playwright install chromium
+    fi
+fi
 
 directory=${directory:-"$HOME/${archive##*/}"}
 step "Preparing $archive in $directory"
@@ -90,17 +118,28 @@ for name in spoj vnoj dmoj; do
         dmoj) handle=$dmoj_handle; login= ;;
     esac
     [[ -n $handle ]] || continue
-    if [[ -n $login ]]; then
+    if [[ -n $login && -n $cdp_url ]]; then
+        step "Sign in to $name as $handle in your own browser"
+        printf 'Open %s in the browser listening on %s and sign in, then press Enter here.\n' "$login" "$cdp_url"
+        read -r _
+    elif [[ -n $login ]]; then
         profile=$tool/profiles/$name
         step "Sign in to $name as $handle in the browser, then return here and press Enter"
-        "$python" -m cp_sync.browser "$profile" "$login"
+        if [[ -n $channel ]]; then
+            profile+="-$channel"
+            "$python" -m cp_sync.browser "$profile" "$login" --channel "$channel"
+        else
+            "$python" -m cp_sync.browser "$profile" "$login"
+        fi
     fi
     {
         printf 'author_name: %s\nauthor_email: %s\nfail_on_judge_error: true\n' "$(yaml_string "$author_name")" "$(yaml_string "$author_email")"
         if [[ $name == dmoj ]]; then printf 'statement_image_limit: 0\n'; fi
         printf 'judges:\n  %s:\n    handle: %s\n    mode: best\n' "$name" "$(yaml_string "$handle")"
+        if [[ -n $login && -n $cdp_url ]]; then printf '    browser_cdp_url: %s\n' "$(yaml_string "$cdp_url")"; fi
         if [[ -n $profile ]]; then
             printf '    browser_profile: %s\n    browser_headless: %s\n' "$(yaml_string "$profile")" "$headless"
+            if [[ -n $channel ]]; then printf '    browser_channel: %s\n' "$(yaml_string "$channel")"; fi
         fi
     } > "$tool/import-$name.yml"
     step "Previewing $name (nothing is written yet)"

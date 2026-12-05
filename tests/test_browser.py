@@ -1,10 +1,11 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from cp_sync.browser import BrowserSession, browser_http
-from cp_sync.config import JudgeConfig
+from cp_sync.browser import BrowserSession, browser_http, login
+from cp_sync.config import JudgeConfig, load
 from cp_sync.http import HTTPError
 from cp_sync.judges import ADAPTERS
 from cp_sync.model import SyncError
@@ -94,3 +95,82 @@ class BrowserProfileTest(unittest.TestCase):
     def test_missing_profile_directory(self):
         with self.assertRaises(SyncError):
             BrowserSession(os.path.join(self.profile, "missing"))
+
+    def test_browser_channel_requires_profile_and_supported_channel(self):
+        config = Path(self.profile) / "cp-sync.yml"
+        config.write_text("judges:\n  spoj:\n    handle: alice\n    browser_channel: chrome\n")
+        with self.assertRaisesRegex(SyncError, "requires browser_profile"):
+            load(config)
+        with config.open("a") as handle:
+            handle.write("    browser_profile: dedicated\n")
+        self.assertEqual(load(config).judges[0].browser_channel, "chrome")
+        config.write_text(config.read_text().replace("chrome", "custom"))
+        with self.assertRaisesRegex(SyncError, "browser_channel must be one of"):
+            load(config)
+
+    def test_preview_and_login_launch_with_same_channel(self):
+        context = FakeContext([FakeResponse()])
+        playwright = Mock()
+        playwright.sync_playwright.return_value.start.return_value.chromium.launch_persistent_context.return_value = (
+            context
+        )
+        with patch.dict("sys.modules", {"playwright.sync_api": playwright}), patch("builtins.input"):
+            judge = JudgeConfig("spoj", handle="alice", browser_profile=self.profile, browser_channel="msedge")
+            http = browser_http(judge, 0)
+            http.session.open()
+            launch = playwright.sync_playwright.return_value.start.return_value.chromium.launch_persistent_context
+            launch.assert_called_once_with(self.profile, headless=True, channel="msedge")
+            launch.reset_mock()
+            self.assertEqual(login([self.profile, "https://www.spoj.com/login/", "--channel", "msedge"]), 0)
+            launch.assert_called_once_with(self.profile, headless=False, channel="msedge")
+            self.assertTrue(context.closed)
+
+
+class FakeAttached:
+    def __init__(self, responses):
+        self.page = FakePage(responses)
+        self.page.close = Mock()
+        self.detach = Mock()
+
+    def new_page(self):
+        return self.page
+
+
+class AttachedBrowserTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"RUNNER_ENVIRONMENT": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_uses_own_tab_and_leaves_browser_open(self):
+        attached = FakeAttached([FakeResponse(body=b"ok")])
+        judge = JudgeConfig("vnoj", handle="alice", browser_cdp_url="http://127.0.0.1:9222")
+        http = browser_http(judge, 0, launcher=lambda *_: attached)
+        self.assertEqual(http.session.request("GET", "https://oj.vnoi.info/").text, "ok")
+        http.session.close()
+        attached.page.close.assert_called_once()
+        attached.detach.assert_called_once()
+        adapter = ADAPTERS["vnoj"](judge, http)
+        self.assertNotIn("Cookie", adapter.headers)
+
+    def test_cdp_url_validation(self):
+        folder = Path(tempfile.mkdtemp())
+        config = folder / "cp-sync.yml"
+        cases = {
+            "http://127.0.0.1:9222": None,
+            "http://example.com:9222": "must be a local",
+        }
+        for url, error in cases.items():
+            config.write_text(f"judges:\n  spoj:\n    handle: alice\n    browser_cdp_url: '{url}'\n")
+            if error:
+                with self.assertRaisesRegex(SyncError, error):
+                    load(config)
+            else:
+                self.assertEqual(load(config).judges[0].browser_cdp_url, url)
+        config.write_text("judges:\n  spoj:\n    handle: alice\n    browser_cdp_url: 'http://localhost:9222'\n"
+                          "    browser_profile: dedicated\n")
+        with self.assertRaisesRegex(SyncError, "cannot be combined"):
+            load(config)
+        config.write_text("judges:\n  codeforces:\n    handle: alice\n    browser_cdp_url: 'http://localhost:9222'\n")
+        with self.assertRaisesRegex(SyncError, "only for SPOJ and VNOJ"):
+            load(config)

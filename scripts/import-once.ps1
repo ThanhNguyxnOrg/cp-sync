@@ -9,6 +9,8 @@
   Nothing is scheduled; run it again later to pick up new submissions.
 
   SPOJ and VNOJ sign-ins stay in dedicated browser profiles under %LOCALAPPDATA%\cp-sync\profiles.
+  With -CdpUrl, cp-sync instead attaches to a Chrome or Edge you started yourself with
+  --remote-debugging-port on a separate --user-data-dir, and uses the sign-in in that window.
   DMOJ uses DMOJ_TOKEN or a masked token prompt instead. The script does not save the token.
   cp-sync does not solve or bypass access challenges.
 
@@ -26,7 +28,9 @@ param(
     [string]$Ref = "v1",
     [switch]$Headless,
     [switch]$NoPush,
-    [string]$DmojHandle = ""
+    [string]$DmojHandle = "",
+    [ValidateSet("chromium", "chrome", "chrome-beta", "msedge", "msedge-beta")][string]$Browser,
+    [string]$CdpUrl = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -107,7 +111,36 @@ Step "Installing $Package ($Ref) into $Tool"
 if (-not (Test-Path $Python)) { & py -3 -m venv (Join-Path $Tool "venv"); Check "venv creation" }
 & $Python -m pip install --quiet --upgrade pip; Check "pip upgrade"
 & $Python -m pip install --quiet --upgrade "$Package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync install"
-if ($SpojHandle -or $VnojHandle) { & $Python -m playwright install chromium; Check "Chromium install" }
+$Channel = ""
+$BrowserArgs = @()
+if ($CdpUrl -and $Browser) { throw "Pass either -Browser or -CdpUrl, not both." }
+if ($CdpUrl -and $CdpUrl -notmatch '^(http|ws)://(127\.0\.0\.1|localhost|\[::1\]):\d+(/.*)?$') {
+    throw "-CdpUrl must be a local address such as http://127.0.0.1:9222."
+}
+if (($SpojHandle -or $VnojHandle) -and -not $CdpUrl) {
+    if (-not $Browser -and -not [Console]::IsInputRedirected) {
+        $Installed = @(& $Python -m cp_sync.browser --list-channels); Check "Detect installed browsers"
+        if ($Installed.Count) {
+            $Choices = @("chromium") + $Installed
+            Write-Host "Choose a browser for the dedicated cp-sync profile:"
+            for ($i = 0; $i -lt $Choices.Count; $i++) { Write-Host "  $($i+1). $($Choices[$i])" }
+            $Choice = Read-Host "Browser [1]"
+            if ($Choice) {
+                $Index = 0
+                if (-not [int]::TryParse($Choice, [ref]$Index) -or $Index -lt 1 -or $Index -gt $Choices.Count) {
+                    throw "Choose a browser number from the list."
+                }
+                $Browser = $Choices[$Index - 1]
+            }
+        }
+    }
+    if ($Browser -and $Browser -ne "chromium") {
+        $Channel = $Browser.ToLowerInvariant()
+        $BrowserArgs = @("--channel", $Channel)
+    } else {
+        & $Python -m playwright install chromium; Check "Chromium install"
+    }
+}
 
 Step "Preparing $Archive in $Directory"
 if (-not (Test-Path (Join-Path $Directory ".git"))) {
@@ -140,16 +173,23 @@ foreach ($Name in $Judges.Keys) {
     )
     if ($Name -eq "dmoj") { $Lines += "statement_image_limit: 0" }
     $Lines += @("judges:", "  ${Name}:", "    handle: '$($Judge.Handle)'", "    mode: best")
-    if ($Judge.Login) {
+    if ($Judge.Login -and $CdpUrl) {
+        Step "Sign in to $Name as $($Judge.Handle) in your own browser"
+        Write-Host "Open $($Judge.Login) in the browser listening on $CdpUrl and sign in, then press Enter here."
+        [void](Read-Host "Press Enter when signed in")
+        $Lines += "    browser_cdp_url: '$CdpUrl'"
+    } elseif ($Judge.Login) {
         $ProfileDir = Join-Path $Tool "profiles\$Name"
+        if ($Channel) { $ProfileDir += "-$Channel" }
         Step "Sign in to $Name as $($Judge.Handle)"
         Write-Host "A browser window opens. Sign in, then come back here and press Enter."
         Write-Host "If you are already signed in from a previous run, just press Enter."
-        & $Python -m cp_sync.browser $ProfileDir $Judge.Login; Check "Browser sign-in"
+        & $Python -m cp_sync.browser $ProfileDir $Judge.Login @BrowserArgs; Check "Browser sign-in"
         $Lines += @(
             "    browser_profile: '$ProfileDir'"
             "    browser_headless: $(if ($Headless) { 'true' } else { 'false' })"
         )
+        if ($Channel) { $Lines += "    browser_channel: '$Channel'" }
     }
     [IO.File]::WriteAllText($Config, ($Lines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
     $Configs[$Name] = $Config

@@ -215,6 +215,8 @@ judges:
 
 No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
 
+To use installed Chrome or Edge instead, add `--channel chrome` or `--channel msedge` to the sign-in command and set `browser_channel` to the same value in YAML. The beta channels are `chrome-beta` and `msedge-beta`. Use a new profile directory when switching browsers. Skip the Chromium download when selecting an installed browser, but still install the Playwright extra.
+
 <a id="windows-one-time-import-for-spoj-and-vnoj"></a>
 <a id="windows-one-time-import"></a>
 
@@ -241,6 +243,28 @@ Download [`import-once.sh`](../scripts/import-once.sh) from the stable `v1` tag:
 curl -fsSLo import-once.sh https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.sh
 bash import-once.sh --archive owner/archive-repo --spoj-handle spoj-username --vnoj-handle vnoj-username --dmoj-handle dmoj-username
 ```
+
+### Choosing a browser for SPOJ or VNOJ
+
+Bundled Chromium is the default. When you run an importer interactively and it finds Chrome or Edge in its standard installation location, it offers a numbered menu; press Enter to keep Chromium. You can also append `-Browser chrome` (PowerShell) or `--browser chrome` (Bash). The other choices are `chromium`, `chrome-beta`, `msedge` and `msedge-beta`. Selecting an installed browser skips the bundled Chromium download.
+
+Each judge and browser gets its own cp-sync profile. Selecting the same browser you use every day does not reuse its signed-in session: browsers can lock the active profile, Chrome restricts automation of its default data directory, and stored cookies may be encrypted for a specific browser installation. Sign in to the dedicated profile the first time.
+
+### Attaching to a browser you started
+
+Instead of a cp-sync profile, the importers can attach to a Chrome or Edge window you start yourself with remote debugging, and use the sign-in in that window. Chrome 136 and later ignore `--remote-debugging-port` on the default data directory, so always pass a separate `--user-data-dir`. Close the window when the import finishes; anyone on this machine can control a browser while its debugging port is open.
+
+```powershell
+& "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir="$env:LOCALAPPDATA\cp-sync\attached"
+powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive owner/archive -SpojHandle alice -CdpUrl http://127.0.0.1:9222
+```
+
+```bash
+google-chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.cache/cp-sync/attached" &
+bash import-once.sh --archive owner/archive --spoj-handle alice --cdp-url http://127.0.0.1:9222
+```
+
+On macOS, start `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` with the same flags; for Edge, use `msedge.exe` or `Microsoft Edge`. The importer asks you to sign in to SPOJ or VNOJ in that window and press Enter. cp-sync opens and closes only its own tab and never closes your browser. `-CdpUrl` / `--cdp-url` cannot be combined with `-Browser` / `--browser`, accepts only `localhost`, `127.0.0.1` or `[::1]`, and is refused on GitHub-hosted runners. It does not solve or work around access challenges; a judge that still returns a challenge is skipped. In YAML, the same mode is `browser_cdp_url: http://127.0.0.1:9222` instead of `browser_profile`.
 
 ### Credentials and publishing
 
