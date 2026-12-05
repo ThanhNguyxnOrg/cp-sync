@@ -494,6 +494,19 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual(adapter.source(first), "if i < 2:\n    print(i)")
         self.assertIsNone(adapter.source(second))
 
+    def test_atcoder_uses_the_index_for_the_submission_contest(self):
+        problem = {"id": "arc058_a", "contest_id": "arc058", "problem_index": "C", "name": "Iroha's Obsession"}
+        item = {"id": 501, "epoch_second": 1700000500, "user_id": "alice", "result": "AC",
+                "contest_id": "arc058", "problem_id": "arc058_a", "language": "C++23"}
+        adapter = self.adapter("atcoder", [
+            (INDEX + "/resources/problems.json",
+             [problem, problem | {"contest_id": "practice", "problem_index": "A"}]),
+            (INDEX + "/atcoder-api/v3/user/submissions",
+             [item, item | {"id": 502, "contest_id": "other"}]),
+        ])
+        original, reused = list(adapter.list_submissions())
+        self.assertEqual((original.problem_index, reused.problem_index), ("C", ""))
+
     def test_atcoder_renders_english_statement_math_and_multiline_samples(self):
         base = "https://atcoder.jp/contests"
         bilingual = f"{base}/arc232/tasks/arc232_a"

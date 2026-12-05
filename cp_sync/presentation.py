@@ -53,6 +53,15 @@ def submission_summary(item):
         problem_id = item.problem_index.lstrip("0") or item.problem_index
     elif item.judge == "codeforces" and item.contest_id and item.problem_index:
         problem_id = item.contest_id + item.problem_index
+    elif item.judge == "atcoder" and item.contest_id:
+        index = item.problem_index
+        if not index:
+            contest = item.contest_id.lower().replace("-", "_")
+            prefix, _, suffix = problem_id.lower().replace("-", "_").rpartition("_")
+            if prefix == contest and re.fullmatch(r"[a-z][0-9]*", suffix):
+                index = suffix
+        if index:
+            problem_id = f"{item.contest_id.upper()} {index.upper()}"
     title = one_line(item.problem_name)
     problem = f"{one_line(problem_id)}. {title}" if problem_id else title
     parts = [f"[{JUDGE_LABELS.get(item.judge, item.judge)}] {problem}"]
