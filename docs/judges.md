@@ -90,10 +90,11 @@ Selected source candidates are processed oldest first. Detail calls start four s
 
 ### DMOJ and VNOJ (VNOJ experimental)
 
-1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/). Open your profile and use the username in the link (not the display name) for `DMOJ_HANDLE` or `VNOJ_HANDLE`.
-2. Open your own submission with viewable source. Follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials), selecting the request on `dmoj.ca` for `DMOJ_COOKIE` or on `oj.vnoi.info` for `VNOJ_COOKIE`. Do not reuse cookies across the two sites. For a trusted compatible instance, set `base_url: https://your-judge.example` and use a separate same-origin cookie.
+1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/) with the account whose submissions you want to archive. Use the username in your profile URL (not your display name) for `DMOJ_HANDLE` or `VNOJ_HANDLE`.
+2. For DMOJ, generate an API token in [Edit Profile](https://dmoj.ca/edit/profile/) and save only the token as the Actions secret `DMOJ_TOKEN`. Alternatively, use `DMOJ_COOKIE` containing a signed-in `sessionid=<value>` cookie (or the full Cookie header); follow the [Cookie header steps](#collecting-and-refreshing-browser-credentials) for your own DMOJ submission source. If both are configured, the token takes precedence.
+3. For VNOJ use the [Cookie header steps](#collecting-and-refreshing-browser-credentials) on your own submission at `oj.vnoi.info` and save it as `VNOJ_COOKIE`. Do not reuse credentials across sites. For a trusted compatible instance, set `base_url: https://your-judge.example` and use credentials from that instance.
 
-The [DMOJ server implementation](https://github.com/DMOJ/online-judge) exposes `/api/v2/submissions` and `/src/<id>/raw`, with source visibility subject to the site's access rules. Compatible instances can differ in pagination, visibility, or access from GitHub runners.
+The [DMOJ server implementation](https://github.com/DMOJ/online-judge) exposes `/api/v2/submissions`, `/api/v2/problem/<code>`, and `/src/<id>/raw`, with source visibility subject to the site's access rules. Its Bearer token middleware authenticates normal site requests, including source requests. The problem API does not include the statement; cp-sync reads the rendered problem page. Compatible instances can differ in pagination, visibility, or access from GitHub runners.
 
 VNOJ returned HTTP 403 and `CF-Mitigated: challenge` for both its API and home page in development. This confirms a Cloudflare challenge, but does not identify the trigger or prove that every GitHub runner IP is blocked. If VNOJ's inventory is challenged, forbidden or still rate limited after retries, the action warns and skips that judge for the run without checkpointing partial history. A challenge on source downloads instead pauses those downloads. Subsequent runs can retry normally; the action does not attempt to bypass challenges.
 
@@ -180,7 +181,7 @@ These are research findings, not claims that a service has no API or that it is 
 
 ## Verification boundary
 
-Public checks confirmed Codeforces `user.status` and normal/gym contest lists, AtCoder Problems history and its inclusive cursor, DMOJ's filtered API v2 submission listing, and the public CSES task and list pages. VNOJ API and an AtCoder source page returned HTTP 403 from the development environment. DMOJ source without a signed-in session returned HTTP 403. Authenticated LeetCode, Codeforces source, HackerRank, DMOJ/VNOJ source, and CSES results were tested with fixtures, not a real logged-in session.
+Public checks confirmed Codeforces `user.status` and normal/gym contest lists, AtCoder Problems history and its inclusive cursor, DMOJ's public API v2 profile, filtered submission listing and problem metadata, and the public CSES task and list pages. VNOJ API and an AtCoder source page returned HTTP 403 from the development environment; the DMOJ raw source and HTML problem page returned HTTP 403 with `CF-Mitigated: challenge`. Authenticated LeetCode, Codeforces source, HackerRank, DMOJ/VNOJ source, and CSES results were tested with fixtures, not a real logged-in session.
 
 The [live archive workflow](../.github/workflows/e2e.yml) checks GitHub-hosted access to selected public Aizu, Library Checker, and yukicoder submissions. It writes and pushes to runner-local Git repositories without publishing the test archives. It also checks Codeforces public metadata in preview mode and separately exercises the published `@v1` with public Aizu data. These checks do not cover private source or access from every region.
 

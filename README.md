@@ -110,7 +110,7 @@ For each judge, pass the listed action input under `with:` using the correspondi
 | Codeforces / Gym | `codeforces-handle` → `vars.CF_HANDLE` | `codeforces-api-key` → `secrets.CF_API_KEY`<br>`codeforces-api-secret` → `secrets.CF_API_SECRET` |
 | AtCoder | `atcoder-handle` → `vars.ATCODER_HANDLE` | None |
 | HackerRank | `hackerrank-handle` → `vars.HR_USERNAME` | `hackerrank-cookie` → `secrets.HR_COOKIE` |
-| DMOJ | `dmoj-handle` → `vars.DMOJ_HANDLE` | `dmoj-cookie` → `secrets.DMOJ_COOKIE` |
+| DMOJ | `dmoj-handle` → `vars.DMOJ_HANDLE` | `dmoj-token` → `secrets.DMOJ_TOKEN` or `dmoj-cookie` → `secrets.DMOJ_COOKIE` |
 | VNOJ | `vnoj-handle` → `vars.VNOJ_HANDLE` | `vnoj-cookie` → `secrets.VNOJ_COOKIE` |
 | CSES | `cses-handle` → `vars.CSES_HANDLE` | `cses-cookie` → `secrets.CSES_COOKIE` |
 | Aizu Online Judge | `aizu-handle` → `vars.AIZU_HANDLE` | None |
@@ -204,7 +204,7 @@ Both templates accept `judge`, `handle`, `mode`, `contest_id`, `contest_slug`, `
 
 `{title}` aliases `{problem_name}`, and `{runtime_percentile}` and `{memory_percentile}` expose the raw percentiles when available. The commit-only `{summary}` renders subjects such as `[LeetCode] 3860. Resulting String After Adjacent Removals - Runtime 432 ms (22.80%), Memory 22.2 MB (98.08%)`. It omits unavailable metrics and percentiles, and adds the verdict before the metrics for non-Accepted attempts.
 
-Sync state is checked before downloading selected source, and statements are cached per problem during each run. Public history may still be rescanned so older backfills, broadened verdict filters and previously unavailable source can be discovered. If a judge denies a statement, source can still be archived.
+Sync state is checked before downloading selected source, and statements are cached per problem during each run. Public history may still be rescanned so older backfills, broadened verdict filters and previously unavailable source can be discovered. If a judge denies a statement, source can usually still be archived. DMOJ requires the statement when `write_statement` is enabled, including in dry runs.
 
 Keep `.cp-sync/state.json` tracked when deleting an archived solution. The same submission will not be downloaded or committed again for the same judge, handle, and mode; a newer eligible submission can still replace it in a latest or best mode. To re-sync a deleted cp-sync solution, remove its matching entry from the state file and commit that change before running sync again. Legacy LeetCode paths also remain recorded in the checkpoint commit, even if their files are later deleted.
 
