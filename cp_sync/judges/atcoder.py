@@ -1,18 +1,27 @@
+from dataclasses import replace
+
 from ..http import HTTPError
 from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from .base import Adapter
 
 INDEX = "https://kenkoooo.com/atcoder"
 SOURCE_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+STATEMENT = "#task-statement .lang-en, #task-statement:not(:has(.lang-ja, .lang-en))"
+STATEMENT_METADATA = {"Limits": '#main-container p:-soup-contains("Time Limit:")'}
 
 
 class AtCoder(Adapter):
     base_url = "https://atcoder.jp"
     source_host_blocked = False
 
+    def __init__(self, config, http=None):
+        super().__init__(config, http)
+        self.task_pages = {}
+
     def list_submissions(self):
         cursor = int(self.config.since.timestamp()) if self.config.since else 0
-        names = {item["id"]: item["name"] for item in self.http.json(INDEX + "/resources/problems.json")}
+        names = {item["id"]: item["name"] for item in self.http.json(INDEX + "/resources/problems.json")
+                 if item.get("name")}
         seen = set()
         while True:
             batch = self.http.json(
@@ -61,12 +70,34 @@ class AtCoder(Adapter):
             raise
         return node.get_text() if node else None
 
+    def details(self, submission):
+        code = self.source(submission)
+        name = submission.problem_name
+        if code and name == submission.problem_id:
+            page = self.task_page(submission.problem_url)
+            if (page and page.select_one("#task-statement")
+                    and (node := page.select_one('meta[property="og:title"][content]'))):
+                _, _, title = node["content"].partition(" - ")
+                name = title.strip() or name
+        return replace(submission, code=code, problem_name=name)
+
+    def task_page(self, url):
+        if url not in self.task_pages and not self.statements_paused:
+            try:
+                self.task_pages[url] = self.page(url, params={"lang": "en"})
+            except SyncError as error:
+                self.task_pages[url] = None
+                if isinstance(error, HTTPError) and (error.blocked_by or error.status == 429):
+                    self.statements_paused = True
+                self.warn_once("task-title", f"task title unavailable ({error}); using problem ID")
+        return self.task_pages.get(url)
+
     def statement(self, submission):
-        return self.read_statement(submission.problem_url,
-                                   "#task-statement .lang-en, #task-statement:not(:has(.lang-ja, .lang-en))",
-                                   metadata={
-            "Limits": '#main-container p:-soup-contains("Time Limit:")',
-        })
+        url = submission.problem_url
+        if url in self.task_pages:
+            page = self.task_pages[url]
+            return self.statement_from_page(page, url, STATEMENT, metadata=STATEMENT_METADATA) if page else None
+        return self.read_statement(url, STATEMENT, metadata=STATEMENT_METADATA)
 
     @staticmethod
     def statement_from_page(page, url, selector, **kwargs):
