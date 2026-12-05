@@ -49,8 +49,10 @@ inputs:
     description: HackerRank community session cookie.
   dmoj-handle:
     description: DMOJ username. Leave unset to use YAML settings or skip the judge.
+  dmoj-token:
+    description: DMOJ API token from Edit Profile. Takes precedence over dmoj-cookie.
   dmoj-cookie:
-    description: DMOJ Cookie header value.
+    description: Alternative signed-in DMOJ Cookie header value containing sessionid.
   vnoj-handle:
     description: VNOJ username. Leave unset to use YAML settings or skip the judge.
   vnoj-cookie:
@@ -114,6 +116,7 @@ runs:
         CP_SYNC_INPUT_HACKERRANK_HANDLE: ${{ inputs.hackerrank-handle }}
         CP_SYNC_INPUT_HACKERRANK_COOKIE: ${{ inputs.hackerrank-cookie }}
         CP_SYNC_INPUT_DMOJ_HANDLE: ${{ inputs.dmoj-handle }}
+        CP_SYNC_INPUT_DMOJ_TOKEN: ${{ inputs.dmoj-token }}
         CP_SYNC_INPUT_DMOJ_COOKIE: ${{ inputs.dmoj-cookie }}
         CP_SYNC_INPUT_VNOJ_HANDLE: ${{ inputs.vnoj-handle }}
         CP_SYNC_INPUT_VNOJ_COOKIE: ${{ inputs.vnoj-cookie }}

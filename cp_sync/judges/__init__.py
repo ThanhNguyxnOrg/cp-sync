@@ -3,7 +3,7 @@ from .atcoder import AtCoder
 from .codechef import CodeChef
 from .codeforces import Codeforces
 from .cses import CSES
-from .dmoj import DMOJ
+from .dmoj import DMOJ, DMOJFamily
 from .hackerrank import HackerRank
 from .kattis import Kattis
 from .leetcode import LeetCode
@@ -25,6 +25,6 @@ ADAPTERS = {
     "library-checker": LibraryChecker,
     "spoj": SPOJ,
     "timus": Timus,
-    "vnoj": DMOJ,
+    "vnoj": DMOJFamily,
     "yukicoder": Yukicoder,
 }

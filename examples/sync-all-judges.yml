@@ -44,6 +44,7 @@ jobs:
           hackerrank-handle: ${{ vars.HR_USERNAME }}
           hackerrank-cookie: ${{ secrets.HR_COOKIE }}
           dmoj-handle: ${{ vars.DMOJ_HANDLE }}
+          dmoj-token: ${{ secrets.DMOJ_TOKEN }}
           dmoj-cookie: ${{ secrets.DMOJ_COOKIE }}
           vnoj-handle: ${{ vars.VNOJ_HANDLE }}
           vnoj-cookie: ${{ secrets.VNOJ_COOKIE }}

@@ -17,7 +17,7 @@ ACTION_CREDENTIALS = {
     "leetcode": {"session": "session", "csrf": "csrf-token"},
     "codeforces": {"api_key": "api-key", "api_secret": "api-secret"},
     "hackerrank": {"cookie": "cookie"},
-    "dmoj": {"cookie": "cookie"},
+    "dmoj": {"token": "token", "cookie": "cookie"},
     "vnoj": {"cookie": "cookie"},
     "cses": {"cookie": "cookie"},
     "kattis": {"token": "token"},

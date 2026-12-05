@@ -87,22 +87,29 @@ LANGUAGES = (
     ("shell", "sh", r"bash|shell|^sh$"),
     ("sql", "sql", r"sql|^oracle\b|^db2\b"),
     ("ada", "adb", r"^ada\b|^gnat\b"),
+    ("assembly", "asm", r"^assembly\b|^(?:gas(?:32|64|arm)|nasm(?:64)?|llc)$"),
+    ("awk", "awk", r"^awk\b"),
     ("brainfuck", "bf", r"^brainf(?:uc|88)k\b"),
     ("clojure", "clj", r"^clojure\b"),
     ("cobol", "cob", r"cobol"),
-    ("coffeescript", "coffee", r"^coffee\s*script\b"),
+    ("coffeescript", "coffee", r"^coffee(?:\s*script)?\b"),
     ("fsharp", "fs", r"^f(?:#|sharp)"),
     ("fortran", "f90", r"fortran"),
     ("groovy", "groovy", r"^groovy\b"),
     ("hack", "hack", r"^hack\b"),
+    ("intercal", "i", r"^intercal\b|^ick$"),
     ("julia", "jl", r"^julia\b"),
+    ("lean", "lean", r"^lean(?:\s*4)?\b"),
     ("lolcode", "lol", r"^lolcode\b"),
     ("objective-c", "m", r"^objective[\s-]*c\b|^objc\b"),
     ("octave", "m", r"octave"),
+    ("pike", "pike", r"^pike\b"),
     ("r", "r", r"^r\b"),
     ("scheme", "scm", r"^scheme\b|^(?:gnu\s+)?guile\b"),
+    ("sed", "sed", r"^sed\b"),
     ("smalltalk", "st", r"smalltalk"),
     ("tcl", "tcl", r"^tcl\b"),
+    ("turing", "t", r"^turing\b"),
     ("vbnet", "vb", r"^vb\.?net\b|^visual\s*basic\b"),
     ("verilog", "v", r"verilog"),
     ("algol68", "a68", r"^algol\s*68\b"),
@@ -120,9 +127,18 @@ LANGUAGES = (
     ("c", "c", r"^(?:(?:gnu\s*|clang\s*|visual\s+)?c(?:\b|\d)|gcc\b)"),
 )
 
+LANGUAGE_LABELS = {
+    "algl68": "algol 68", "bf": "brainfuck", "cbl": "cobol", "ccl": "common lisp", "clang": "c",
+    "clpp14": "c++14", "clpp17": "c++17", "clpp20": "c++20", "clpp23": "c++23",
+    "f95": "fortran 95", "hask": "haskell", "monocs": "c#", "monofs": "f#", "monovb": "vb.net",
+    "pas": "pascal", "pc": "c", "pcpp03": "c++03", "pcpp11": "c++11", "pro": "prolog",
+    "rkt": "racket", "ruby18": "ruby 1.8", "scm": "scheme", "tur": "turing", "v8js": "javascript", "vc": "c++",
+}
+
 
 def language(value):
     label = value.strip().casefold()
+    label = LANGUAGE_LABELS.get(label, label)
     for name, extension, pattern in LANGUAGES:
         if re.search(pattern, label):
             return name, extension

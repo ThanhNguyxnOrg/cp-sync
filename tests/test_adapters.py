@@ -10,10 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cp_sync.config import JudgeConfig
+from cp_sync.engine import file_fields, select, solution_path
 from cp_sync.http import HTTP, HTTPError, RequestBudgetExceeded
 from cp_sync.judges import ADAPTERS
 from cp_sync.judges.atcoder import INDEX
 from cp_sync.model import SyncError, language, timestamp
+from cp_sync.presentation import render_statement, submission_summary
 from cp_sync.statement import statement_markdown
 
 
@@ -555,6 +557,96 @@ class AdaptersTest(unittest.TestCase):
                 solution, = list(adapter.list_submissions())
                 self.assertEqual(solution.submitted_at, datetime(2025, 1, 2, 6, tzinfo=UTC))
                 self.assertEqual(adapter.source(solution), "print(3)")
+
+    def test_dmoj_archives_best_accepted_source_with_title_statement_and_metrics(self):
+        origin = "https://dmoj.ca"
+        item = {"id": 119, "user": "alice", "result": "AC", "problem": "aplusb",
+                "date": "2025-01-02T13:00:00+07:00", "language": "CLPP17", "contest": None,
+                "time": 0.0125, "memory": 2048}
+
+        def check(url, expected, kwargs):
+            self.assertEqual(url, origin + expected)
+            self.assertEqual(kwargs["headers"], {"Authorization": "Bearer fixture-token"})
+
+        with patch.dict(os.environ, {"DMOJ_TOKEN": " fixture-token "}, clear=True):
+            adapter = self.adapter("dmoj", [
+                (origin + "/api/v2/submissions", {"data": {
+                    "page_index": 1, "has_more": False, "objects": [
+                        item, item | {"id": 120, "time": 0.030}, item | {"id": 121, "result": "WA", "time": 0},
+                    ],
+                }}),
+                (lambda url, kw: check(url, "/src/119/raw", kw),
+                 SimpleNamespace(headers={"Content-Type": "text/plain"}, text="// accepted")),
+                (lambda url, kw: check(url, "/api/v2/problem/aplusb", kw), {"data": {"object": {
+                    "code": "aplusb", "name": "A Plus B", "time_limit": 1, "memory_limit": 65536,
+                    "types": ["Simple Math"],
+                }}}),
+                (lambda url, kw: check(url, "/problem/aplusb", kw), r"""
+                    <div id="content-left"><div class="content-description screen">
+                      <p>Read \(a_1\) and <img class="inline-math" src="/formula.svg" alt="b_2">.</p>
+                      <p>\[a_1 + b_2\]</p>
+                      <img src="/static/diagram.png" alt="Diagram">
+                      <h2>Sample Input</h2><pre>2
+3</pre><span class="license">License</span><hr><a class="button clarify">Report an issue</a>
+                    </div></div><p>Unrelated</p>
+                """),
+            ])
+        (_, best), = select(adapter.list_submissions(), adapter.config, {}, set())
+        result = adapter.details(best)
+        self.assertEqual(result.code, "// accepted")
+        self.assertEqual(result.language, "CLPP17")
+        self.assertEqual(result.submitted_at, datetime(2025, 1, 2, 6, tzinfo=UTC))
+        self.assertEqual(submission_summary(result), "[DMOJ] aplusb. A Plus B - Runtime 12.5 ms, Memory 2 MB")
+        self.assertEqual(submission_summary(replace(result, runtime=None, memory=None)), "[DMOJ] aplusb. A Plus B")
+        fields = file_fields(result, adapter.config) | {"problem_folder": "aplusb-a-plus-b"}
+        self.assertEqual(solution_path(fields, adapter.config), "platforms/dmoj/aplusb-a-plus-b/solution.cpp")
+        readme = render_statement(result, result.statement)
+        for line in ("# A Plus B", "- **Memory limit:** 64 MB", "Read $a_1$ and $b_2$.",
+                     "$$\na_1 + b_2\n$$", "![Diagram](https://dmoj.ca/static/diagram.png)",
+                     "## Sample Input", "```\n2\n3\n```"):
+            self.assertIn(line, readme)
+        for line in ("Report an issue", "License", "Unrelated", "---"):
+            self.assertNotIn(line, readme)
+        self.assertEqual(adapter.statement(result).body, result.statement)
+        self.assertFalse(adapter.http.responses)
+
+    def test_dmoj_reports_missing_auth_and_access_errors(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(SyncError, "DMOJ_TOKEN.*DMOJ_COOKIE"):
+                ADAPTERS["dmoj"](JudgeConfig("dmoj", handle="alice"))
+        submission = SimpleNamespace(submission_id="119")
+
+        def check_cookie(url, kwargs):
+            self.assertEqual(url, "https://dmoj.ca/src/119/raw")
+            self.assertEqual(kwargs["headers"], {"Cookie": "sessionid=sample"})
+
+        adapter = self.adapter("dmoj", [
+            (check_cookie, HTTPError("dmoj.ca", 302)),
+            (check_cookie, HTTPError("dmoj.ca", 403, "Cloudflare challenge")),
+        ])
+        with self.assertRaisesRegex(SyncError, "HTTP 302.*refresh"):
+            adapter.source(submission)
+        with self.assertRaisesRegex(SyncError, "Cloudflare challenge.*retry"):
+            adapter.source(submission)
+
+    def test_dmoj_language_ids_resolve_to_source_file_extensions(self):
+        for key, extension in {
+            "ALGL68": "a68", "BF": "bf", "CLANG": "c", "CLPP17": "cpp", "MONOFS": "fs",
+            "PAS": "pas", "PY3": "py", "TEXT": "txt", "V8JS": "js", "ZIG": "zig",
+        }.items():
+            with self.subTest(key=key):
+                self.assertEqual(language(key)[1], extension)
+
+    def test_dmoj_does_not_archive_source_alone_when_statement_is_missing(self):
+        origin = "https://dmoj.ca"
+        adapter = self.adapter("dmoj", [
+            (origin + "/src/119/raw", SimpleNamespace(headers={"Content-Type": "text/plain"}, text="pass")),
+            (origin + "/api/v2/problem/aplusb", {"data": {"object": {"code": "aplusb", "name": "A Plus B"}}}),
+            (origin + "/problem/aplusb", "<html><body>Something other than a statement</body></html>"),
+        ])
+        submission = SimpleNamespace(submission_id="119", problem_id="aplusb", problem_url=origin + "/problem/aplusb")
+        with self.assertRaisesRegex(SyncError, "statement unavailable for aplusb"):
+            adapter.details(submission)
 
     def test_vnoj_discards_partial_history_when_cloudflare_challenges_a_later_page(self):
         origin = "https://oj.vnoi.info"
