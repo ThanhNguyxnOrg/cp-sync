@@ -111,3 +111,10 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - docs: explain opt-in self-hosted sync for SPOJ and VNOJ ([082a9de](https://github.com/ThanhNguyxnOrg/cp-sync/commit/082a9dec561f7c7f63e37564a1aea64680ae2a70))
 
+## [1.5.0] - 2026-12-05
+
+### Features
+
+- add opt-in browser profile fetch for SPOJ and VNOJ ([c9bf4cc](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c9bf4cc511d110c83c7fbdf9e6fcd8cbeb86b701))
+- add Windows one-time import script for SPOJ and VNOJ ([665c695](https://github.com/ThanhNguyxnOrg/cp-sync/commit/665c6951d6e54d65bf4b8d7508f5b4f2eccb4cfd))
+
