@@ -13,6 +13,7 @@ from cp_sync.http import HTTP, HTTPError, RequestBudgetExceeded
 from cp_sync.judges import ADAPTERS
 from cp_sync.judges.atcoder import INDEX
 from cp_sync.model import SyncError, language, timestamp
+from cp_sync.statement import statement_markdown
 
 
 class FixtureHTTP:
@@ -79,7 +80,7 @@ class AdaptersTest(unittest.TestCase):
         self.assertIsNone(adapter.source(item))
         self.assertIsNone(adapter.source(item))
         self.assertEqual(adapter.source(item), "// fixture")
-        self.assertIn("<p>Statement without a title</p>", adapter.statement(item).body)
+        self.assertEqual(adapter.statement(item).body, "Statement without a title\n\n## Input\n\nRead an integer.")
         self.assertFalse(adapter.http.responses)
 
     def test_library_checker_offsets_and_source_identity(self):
@@ -194,6 +195,92 @@ class AdaptersTest(unittest.TestCase):
         ]:
             with self.subTest(label=label):
                 self.assertEqual(language(label)[1], ext)
+
+    def test_hackerrank_environment_language_extensions(self):
+        for ext, labels in {
+            "adb": ("Ada",), "sh": ("BASH",), "c": ("C",), "clj": ("Clojure",),
+            "cs": ("C#",), "cpp": ("C++", "C++14", "C++20", "C++23"),
+            "cob": ("COBOL",), "coffee": ("Coffeescript",), "lisp": ("Common Lisp (SBCL)", "commonlisp"),
+            "d": ("D",), "sql": ("DB2", "Microsoft SQL", "MySQL", "ORACLE", "PostgreSQL"),
+            "ex": ("Elixir",), "erl": ("Erlang",), "fs": ("F#", "fsharp"), "f90": ("Fortran",),
+            "m": ("GNU Octave", "Objective-C", "objectivec"), "go": ("Go",),
+            "groovy": ("Groovy",), "hack": ("Hack",), "hs": ("Haskell",),
+            "java": ("Java", "Java 8", "Java 15", "Java 17", "Java 21"),
+            "js": ("Javascript", "nodejs"), "jl": ("Julia",), "kt": ("Kotlin",),
+            "lol": ("LOLCODE",), "lua": ("Lua",), "nim": ("Nim",), "ml": ("OCaml",),
+            "pas": ("PASCAL",), "pl": ("Perl",), "php": ("PHP",),
+            "py": ("PyPy", "PyPy 3", "Python", "Python 3"),
+            "r": ("R",), "rkt": ("RACKET",), "rb": ("Ruby",), "rs": ("RUST",),
+            "scala": ("Scala",), "st": ("Smalltalk",), "swift": ("Swift",), "tcl": ("Tcl",),
+            "txt": ("Text", "Plain Text"), "ts": ("TypeScript",), "vb": ("VB.NET", "visualbasic"),
+            "v": ("Verilog",), "ws": ("Whitespace",), "bf": ("Brainf88k", "Brainfuck"),
+        }.items():
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertEqual(language(label)[1], ext)
+        self.assertEqual(language("Plain Text"), ("text", "txt"))
+
+    def test_hackerrank_statement_recovers_kaprekar_math_and_preserves_sections(self):
+        base = "https://www.hackerrank.com"
+        problem = f"{base}/challenges/kaprekar-numbers"
+        html = """
+<div class="challenge-body-html"><div class="challenge_problem_statement">
+  <div class="msB challenge_problem_statement_body"><div class="hackdown-content">
+    <style id="MathJax_SVG_styles">.MathJax_SVG_Display {text-align: center;}</style>
+    <p>The first line contains <span class="MathJax_SVG" id="MathJax-Element-1-Frame">
+      <svg role="img"><g><path d="M0 1"></path></g></svg></span>.</p>
+    <ul><li>Use an inclusive range.</li></ul>
+  </div></div>
+</div><div class="challenge_sample_input">
+  <div class="msB challenge_sample_input_title"><strong>Sample Input</strong></div>
+  <div class="msB challenge_sample_input_body"><pre><code>1
+100</code></pre></div>
+</div></div>"""
+        adapter = self.adapter("hackerrank", [(f"{base}/rest/contests/master/challenges/kaprekar-numbers",
+                                               {"model": {"body_html": html, "problem_statement": "Contains $p_1$."}})])
+        statement = adapter.statement(SimpleNamespace(contest_id="master", problem_id="kaprekar-numbers",
+                                                      problem_url=problem))
+        self.assertIn("contains $p_1$.", statement.body)
+        self.assertIn("## Sample Input", statement.body)
+        self.assertIn("```\n1\n100\n```", statement.body)
+        self.assertIn("* Use an inclusive range.", statement.body)
+        self.assertNotRegex(statement.body, r"MathJax|<div|<style|<svg")
+
+    def test_statement_markdown_keeps_semantic_content_and_math_sources(self):
+        body = statement_markdown(r"""
+<h2>Constraints</h2><p>Let <span class="MathJax" id="m-Frame">rendered</span>
+<script type="math/tex" id="m">x_1</script> and
+<mjx-container><math><semantics><mi>y</mi><annotation encoding="application/x-tex">\sqrt{y}</annotation>
+</semantics></math></mjx-container> and <span class="MathJax"><svg aria-label="z^2"/></span>.</p>
+<table><tr><th>Input</th><th>Output</th></tr><tr><td>one</td><td>two</td></tr></table>
+<img alt="Diagram" src="/images/diagram.png"><script>bad()</script>
+<span class="MathJax_SVG"><svg role="img"/></span>""", "https://example.com/problem")
+        for snippet in ("## Constraints", "$x_1$", r"$\sqrt{y}$", "$z^2$", "| one | two |",
+                        "![Diagram](https://example.com/images/diagram.png)",
+                        "[formula on the original problem](https://example.com/problem)"):
+            self.assertIn(snippet, body)
+        self.assertNotRegex(body, r"rendered|<svg|bad\(\)")
+
+    def test_codeforces_gym_statement_keeps_math_and_ignores_cloudflare(self):
+        url = "https://codeforces.com/gym/100001/problem/A"
+        adapter = self.adapter("codeforces", [(url, response) for response in (
+            '<div class="problem-statement"><div class="time-limit">1 second</div>'
+            '<p>Given $$$a_{i}$$$, print its value.</p><pre>plain $$$ text</pre></div>',
+            HTTPError(url, 403, blocked_by="Cloudflare"),
+        )], public_only=True)
+        item = SimpleNamespace(problem_url=url)
+        self.assertIn("Given $a_{i}$", adapter.statement(item).body)
+        self.assertIsNone(adapter.statement(item))
+        self.assertTrue(adapter.statements_paused)
+
+    def test_additional_leetcode_codeforces_and_atcoder_language_labels(self):
+        for label, expected in [
+            ("Pandas", ("python", "py")), ("MS SQL Server", ("sql", "sql")),
+            ("Oracle SQL", ("sql", "sql")), ("D (dmd)", ("d", "d")),
+            ("GNU C11", ("c", "c")), ("GNU Guile", ("scheme", "scm")),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(language(label), expected)
 
     def leetcode(self, signed_in="alice"):
         graphql = "https://leetcode.com/graphql/"

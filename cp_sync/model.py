@@ -60,8 +60,8 @@ def normalize_verdict(value):
 LANGUAGES = (
     ("cpp", "cpp", r"c\+\+|cpp|g\+\+|clang\+\+"),
     ("csharp", "cs", r"c#|csharp|mono"),
-    ("python", "py", r"python|pypy|^pyth\b|^py[23]?$"),
-    ("javascript", "js", r"javascript|node\.js|^js(?:\d+)?$"),
+    ("python", "py", r"python|pypy|^pyth\b|^py[23]?$|^pandas\b"),
+    ("javascript", "js", r"javascript|^node(?:\.?js)?\b|^js(?:\d+)?$"),
     ("typescript", "ts", r"typescript"),
     ("kotlin", "kt", r"kotlin|^kt$"),
     ("java", "java", r"java|^jdk"),
@@ -74,9 +74,9 @@ LANGUAGES = (
     ("scala", "scala", r"scala"),
     ("haskell", "hs", r"haskell|^ghc"),
     ("ocaml", "ml", r"ocaml"),
-    ("d", "d", r"^d$|^ldc\d*\b"),
+    ("d", "d", r"^d\b|^ldc\d*\b"),
     ("nim", "nim", r"^nim\b"),
-    ("lisp", "lisp", r"\blisp\b|^sbcl\b"),
+    ("lisp", "lisp", r"\blisp\b|^commonlisp\b|^sbcl\b"),
     ("crystal", "cr", r"crystal"),
     ("perl", "pl", r"perl"),
     ("lua", "lua", r"lua"),
@@ -84,15 +84,37 @@ LANGUAGES = (
     ("elixir", "ex", r"elixir"),
     ("erlang", "erl", r"erlang"),
     ("racket", "rkt", r"racket"),
-    ("shell", "sh", r"bash|shell"),
-    ("sql", "sql", r"sql"),
+    ("shell", "sh", r"bash|shell|^sh$"),
+    ("sql", "sql", r"sql|^oracle\b|^db2\b"),
+    ("ada", "adb", r"^ada\b|^gnat\b"),
+    ("brainfuck", "bf", r"^brainf(?:uc|88)k\b"),
+    ("clojure", "clj", r"^clojure\b"),
+    ("cobol", "cob", r"cobol"),
+    ("coffeescript", "coffee", r"^coffee\s*script\b"),
+    ("fsharp", "fs", r"^f(?:#|sharp)"),
+    ("fortran", "f90", r"fortran"),
+    ("groovy", "groovy", r"^groovy\b"),
+    ("hack", "hack", r"^hack\b"),
+    ("julia", "jl", r"^julia\b"),
+    ("lolcode", "lol", r"^lolcode\b"),
+    ("objective-c", "m", r"^objective[\s-]*c\b|^objc\b"),
+    ("octave", "m", r"octave"),
+    ("r", "r", r"^r\b"),
+    ("scheme", "scm", r"^scheme\b|^(?:gnu\s+)?guile\b"),
+    ("smalltalk", "st", r"smalltalk"),
+    ("tcl", "tcl", r"^tcl\b"),
+    ("vbnet", "vb", r"^vb\.?net\b|^visual\s*basic\b"),
+    ("verilog", "v", r"verilog"),
+    ("whitespace", "ws", r"^whitespace\b"),
+    ("text", "txt", r"^(?:plain[\s-]*text|text)$"),
     ("c", "c", r"^(?:gnu\s*|clang\s*)?c(?:\b|\d)"),
 )
 
 
 def language(value):
+    label = value.strip().casefold()
     for name, extension, pattern in LANGUAGES:
-        if re.search(pattern, value.lower()):
+        if re.search(pattern, label):
             return name, extension
     return slug(value), "txt"
 

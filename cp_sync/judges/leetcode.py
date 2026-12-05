@@ -1,8 +1,5 @@
 from dataclasses import replace
 
-from bs4 import BeautifulSoup
-from markdownify import MarkdownConverter
-
 from ..http import HTTPError
 from ..model import (
     ProblemStatement,
@@ -13,15 +10,8 @@ from ..model import (
     timestamp,
     urlpart,
 )
+from ..statement import statement_markdown
 from .base import Adapter, unique_pages
-
-
-def statement_markdown(content):
-    soup = BeautifulSoup(content, "html.parser")
-    for index in soup.select("code sup, code sub, pre sup, pre sub"):
-        marker = "^" if index.name == "sup" else "_"
-        index.replace_with(f"{marker}({index.get_text()})")
-    return MarkdownConverter(heading_style="ATX", sup_symbol="<sup>", sub_symbol="<sub>").convert_soup(soup).strip()
 
 
 class LeetCode(Adapter):
@@ -158,7 +148,7 @@ class LeetCode(Adapter):
             raise
         question = data.get("question") or {}
         content = question.get("content")
-        body = statement_markdown(content) if content else ""
+        body = statement_markdown(content, submission.problem_url) if content else ""
         if not body:
             self.warn_once(("statement", submission.problem_id),
                            f"statement unavailable for {submission.problem_id} (empty content)")

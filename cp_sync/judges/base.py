@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup
 
 from ..http import HTTP, HTTPError
 from ..model import ProblemStatement, SyncError
+from ..statement import statement_markdown
 
 
 class Adapter:
@@ -43,7 +44,7 @@ class Adapter:
             self.warnings.add(kind)
             print(f"WARNING: {self.config.name}: {message}")
 
-    def read_statement(self, url, selector, *, metadata=None, fragment=False, **kwargs):
+    def read_statement(self, url, selector, *, metadata=None, fragment=False, inline_math=None, **kwargs):
         if self.statements_paused:
             return None
         try:
@@ -52,7 +53,8 @@ class Adapter:
             if node:
                 fields = {key: value.get_text(" ", strip=True) for key, css in (metadata or {}).items()
                           if (value := page.select_one(css))}
-                return ProblemStatement(str(page) if fragment else str(node), fields)
+                body = statement_markdown(str(page) if fragment else str(node), url, inline_math=inline_math)
+                return ProblemStatement(body, fields) if body else None
         except HTTPError as error:
             if error.blocked_by or error.status == 429:
                 self.statements_paused = True
