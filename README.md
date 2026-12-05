@@ -41,7 +41,7 @@ jobs:
           codeforces-api-secret: ${{ secrets.CF_API_SECRET }}
 ```
 
-Download [`examples/sync.yml`](examples/sync.yml) for this minimal setup or [`examples/sync-all-judges.yml`](examples/sync-all-judges.yml) for a template with every judge, optional repository variables, a manual preview switch, and serialized runs. The examples pin `@v1.0.1`; use `@v1` to follow future compatible minor and patch releases when the maintainers move that tag.
+Download [`examples/sync.yml`](examples/sync.yml) for this minimal setup or [`examples/sync-all-judges.yml`](examples/sync-all-judges.yml) for a template with every judge, optional repository variables, a manual preview switch, and serialized runs. The examples pin `@v1.0.1`; use `@v1` to follow stable releases in the v1 series after the major tag is promoted. See the [changelog](CHANGELOG.md) for release changes.
 
 ## Setup
 

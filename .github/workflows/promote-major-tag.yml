@@ -1,0 +1,28 @@
+name: Promote published action major tag
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cp-sync-promote-major-tag
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'ThanhNguyxnOrg/cp-sync' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Promote the latest published stable version in this major
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/promote-major-tag.py
