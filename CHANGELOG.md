@@ -100,3 +100,14 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - separate author and private Judge IDs ([f09ff00](https://github.com/ThanhNguyxnOrg/cp-sync/commit/f09ff002d458f089d594338223ec838f68e44045))
 
+## [1.4.2] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- distinguish source authentication errors from format errors ([9a590fc](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9a590fc9a3e01ddeefdc2d210a71e4d2afa25b6f))
+- recover exact recent activity timestamps ([e25fbfd](https://github.com/ThanhNguyxnOrg/cp-sync/commit/e25fbfd642abc2b475b87144d0a8d1df35ad05c1))
+
+### Other changes
+
+- docs: explain opt-in self-hosted sync for SPOJ and VNOJ ([082a9de](https://github.com/ThanhNguyxnOrg/cp-sync/commit/082a9dec561f7c7f63e37564a1aea64680ae2a70))
+
