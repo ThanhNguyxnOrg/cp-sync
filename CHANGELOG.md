@@ -65,3 +65,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - render clean English AtCoder statements ([461e67c](https://github.com/ThanhNguyxnOrg/cp-sync/commit/461e67cfd3e57d5da3990d0b3185042c13e860c8))
 - use a compatible User-Agent for AtCoder source ([c675b38](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c675b38a575bd6330226478b741dd7251e971217))
 
+## [1.2.5] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- resolve AtCoder titles missing from the index ([b4590ae](https://github.com/ThanhNguyxnOrg/cp-sync/commit/b4590ae8c1d9a1316516eccebbddfcdbae3b0f07))
+
