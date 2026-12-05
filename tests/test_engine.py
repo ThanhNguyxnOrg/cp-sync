@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -94,10 +94,11 @@ class EngineTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_ACTOR": "owner", "GITHUB_ACTOR_ID": "42"}, clear=True):
             config = load(config_path, action_inputs=True)
         config_path.unlink()
-        accepted = record("leetcode", 1, 1700000000, runtime=432, memory=22.2,
+        submitted = int((datetime.now(UTC) - timedelta(days=304)).timestamp())
+        accepted = record("leetcode", 1, submitted, runtime=432, memory=22.2,
                           runtime_percentile=22.8, memory_percentile=98.08,
                           problem_index="3860", problem_name="Resulting String After Adjacent Removals")
-        rejected = record("codeforces", 2, 1700000001, verdict="wrong_answer", runtime=0,
+        rejected = record("codeforces", 2, submitted + 1, verdict="wrong_answer", runtime=0,
                           contest_id="1950", problem_index="A")
         self.assertEqual(self.execute(config, {"leetcode": [accepted], "codeforces": [rejected]}), 2)
         self.assertEqual(self.git.run("log", "--reverse", "--format=%s", "HEAD~2..HEAD").splitlines(), [
@@ -105,8 +106,8 @@ class EngineTests(unittest.TestCase):
             "[Codeforces] 1950A. Problem - Wrong Answer - Runtime 0 ms",
         ])
         self.assertEqual(
-            self.git.run("log", "-1", "--format=%an <%ae> %cn <%ce> %at %ct").strip(),
-            "owner <42+owner@users.noreply.github.com> owner <42+owner@users.noreply.github.com> 1700000001 1700000001",
+            self.git.run("log", "-1", "--format=%an <%ae> %cn <%ce> %at %ct", "HEAD^").strip(),
+            f"owner <42+owner@users.noreply.github.com> owner <42+owner@users.noreply.github.com> {submitted} {submitted}",
         )
 
     def test_public_preview_reports_metadata_but_cannot_write(self):
