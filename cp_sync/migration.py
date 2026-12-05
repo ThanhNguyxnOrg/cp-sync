@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+from .config import JUDGES
 from .engine import (
     JUDGE_ERRORS,
     file_fields,
@@ -17,11 +18,13 @@ from .engine import (
     warn_judge_failure,
     write,
 )
+from .images import StatementImages, image_links
 from .judges import ADAPTERS
 from .model import JudgeSyncError, language, timestamp, urlpart
 from .presentation import render_statement, solution_text
 
 SUBMISSION_FILE = re.compile(r"(?:solution-)?([0-9]+)(?:-[a-z_-]+)?")
+LEGACY_STATEMENT_WRAPPER = '<div class="challenge-body-html">'
 
 
 def scope(judge, adapter, mode):
@@ -182,7 +185,7 @@ def legacy_problem(folder, judge, adapter):
                            problem_index=index, contest_id=contest_id, problem_metadata={}, statement=None)
 
 
-def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run):
+def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run, images):
     records = {item.submission_id: item for item in items}
     by_slug = defaultdict(list)
     for item in records.values():
@@ -232,7 +235,7 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
             target = statement.as_posix()
             exists = file.exists()
             if not exists or (target in refresh and
-                              '<div class="challenge-body-html">' in file.read_text(encoding="utf-8")):
+                              LEGACY_STATEMENT_WRAPPER in file.read_text(encoding="utf-8")):
                 item = found.get(winner) or next(iter(found.values()), None) or legacy_problem(folder, judge, adapter)
                 if item:
                     statements[target] = item
@@ -281,7 +284,9 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
                 for line in text.splitlines()[:12]:
                     print(f"  {line}")
             if not dry_run:
+                text, assets = images.localize(git, target, text, item.problem_url)
                 write(git.path(target), text)
+                changes.update(assets)
             changes.add(target)
         else:
             print(f"{judge.name}: statement unavailable for {target}; will retry")
@@ -291,6 +296,40 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
           f"statement candidates={len(readmes)}, statement attempts={lookup_done}, statements rendered={rendered}, "
           f"LeetCode content lookups={config.migration_match_limit - budget[0]}")
     return changes
+
+
+def backfill_statement_images(git, state, tracked, refresh, changes, images):
+    owned = {Path(row["path"]).with_name("README.md").as_posix()
+             for rows in state["archives"].values() for row in rows.values()}
+    readmes = {p for p in tracked - changes if p.endswith("/README.md") and
+               (p in owned or (len(parts := Path(p).parts) >= 4
+                              and parts[0] == "platforms" and parts[1] in JUDGES))}
+    cursor = state.get("statement_image_cursor", "")
+    if not isinstance(cursor, str):
+        cursor = ""
+    localized = 0
+    for target in ordered_after(readmes, cursor):
+        if not images.remaining:
+            break
+        path = git.path(target)
+        if not path.is_file():
+            continue
+        original = path.read_text(encoding="utf-8")
+        if (target in refresh and LEGACY_STATEMENT_WRAPPER in original) or not next(image_links(original), None):
+            continue
+        cursor = target
+        text, assets = images.localize(git, target, original)
+        if text != original:
+            write(path, text)
+            changes.update(assets | {target})
+            localized += 1
+    else:
+        cursor = ""
+    if cursor:
+        state["statement_image_cursor"] = cursor
+    else:
+        state.pop("statement_image_cursor", None)
+    print(f"Migration: localized images in {localized} existing README(s)")
 
 
 def migrate_archive(git, config, *, dry_run=False, adapters=None):
@@ -308,6 +347,7 @@ def migrate_archive(git, config, *, dry_run=False, adapters=None):
         refresh = {path for path in paths.split("\0") if path.endswith("/README.md")}
     changes = set()
     failures = set()
+    images = StatementImages(config.statement_image_limit)
     judges = sorted(config.judges, key=lambda judge: judge.name != "hackerrank") if refresh else config.judges
     for judge in judges:
         try:
@@ -316,7 +356,9 @@ def migrate_archive(git, config, *, dry_run=False, adapters=None):
         except JUDGE_ERRORS as error:
             warn_judge_failure(failures, judge, "migration history", error)
             continue
-        changes.update(reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run))
+        changes.update(reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run, images))
+    if not dry_run and images.remaining:
+        backfill_statement_images(git, state, tracked, refresh, changes, images)
     previous_archives = json.loads(before)["archives"]
     remapped = sum(
         row["path"] != previous_archives.get(key, {}).get(slot, {}).get("path", row["path"])

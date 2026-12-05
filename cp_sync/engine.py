@@ -7,6 +7,7 @@ from pathlib import Path
 from string import Formatter
 from time import monotonic
 
+from .images import StatementImages
 from .judges import ADAPTERS
 from .model import JudgeSyncError, SyncError, language, number, slug, timestamp
 from .presentation import render_statement, solution_text, submission_summary
@@ -227,6 +228,7 @@ def run(git, config, *, dry_run=False, adapters=None):
         raise SyncError("Codeforces public_only requires dry-run; sources are not fetched")
     if not dry_run:
         git.require_clean()
+    images = StatementImages(config.statement_image_limit)
     state_path = git.path(config.state_file)
     stats = git.path(config.stats_readme) if config.stats_readme else None
     if stats == state_path:
@@ -424,8 +426,10 @@ def run(git, config, *, dry_run=False, adapters=None):
             managed_paths.discard(current["path"])
             paths.add(current["path"])
         if statement and text:
+            target = statement.relative_to(git.root).as_posix()
+            text, assets = images.localize(git, target, text, item.problem_url)
             write(statement, text)
-            paths.add(statement.relative_to(git.root).as_posix())
+            paths.update(assets | {target})
         entries[slot] = {
             "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
             "judge": judge.name, "submitted_at": item.submitted_at.isoformat(),

@@ -428,6 +428,36 @@ class EngineTests(unittest.TestCase):
         state = json.loads((self.work / settings.state_file).read_text())
         self.assertEqual(next(iter(state["archives"].values()))["3"]["path"], folder + "/solution-3.py")
 
+    def test_statement_images_are_committed_and_existing_images_retry(self):
+        cfg = Config([JudgeConfig("leetcode", handle="alice")])
+        records = [record("leetcode", 1, 1700000000)]
+        image = "https://assets.example.test/diagram.png"
+        mirror = "https://assets.example.test/mirror.png"
+        retry = "https://assets.example.test/retry.png"
+        png = b"\x89PNG\r\n\x1a\nexample"
+        body = f'![diagram]({image})\n<img alt="mirror" src="{mirror}">\n![retry]({retry})'
+        with patch.object(FixtureAdapter, "statement", return_value=body), patch(
+            "cp_sync.images.StatementImages.fetch", side_effect=[("png", png), ("png", png), None],
+        ) as fetch:
+            replay = {"leetcode": records}
+            self.assertEqual(self.execute(cfg, replay, dry_run=True), 0)
+            fetch.assert_not_called()
+            self.assertEqual(self.execute(cfg, replay), 1)
+        readme, = self.work.glob("platforms/leetcode/*/README.md")
+        asset, = readme.parent.glob("images/*.png")
+        relative = f"images/{asset.name}"
+        self.assertIn(f"![diagram]({relative})", readme.read_text())
+        self.assertIn(f'src="{relative}"', readme.read_text())
+        self.assertIn(retry, readme.read_text())
+        self.assertEqual(asset.read_bytes(), png)
+        self.assertIn(asset.relative_to(self.work).as_posix(), self.git.run("ls-files"))
+        with patch("cp_sync.images.StatementImages.fetch", return_value=("png", png)) as fetch:
+            migrate_archive(self.git, cfg, adapters={"leetcode": lambda _: FixtureAdapter(records)})
+            fetch.assert_called_once_with(retry)
+        self.assertIn(f"![retry]({relative})", readme.read_text())
+        self.assertEqual(list(readme.parent.glob("images/*.png")), [asset])
+        self.assertEqual(self.git.run("status", "--porcelain"), "")
+
     def test_cli_restores_and_pushes_deleted_state_without_solution_commits(self):
         settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", write_statement=False)])
         feeds = {"aizu": [record("aizu", 1, 1700000000), record("aizu", 2, 1700000001)]}

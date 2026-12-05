@@ -185,6 +185,8 @@ Set the top-level `migrate_layout: true` and check out full Git history. This ru
 
 `migration_statement_limit` (default 25 per judge) and `migration_match_limit` (default 600 LeetCode detail lookups) bound each run; use 0 to disable that work. A write run checkpoints its progress so subsequent runs can resume. Missing statements are retried. To refresh generated HackerRank HTML from a specific earlier import, set `migration_refresh_from` to the full SHA just before that import: only HackerRank READMEs added after that commit that still contain the legacy challenge HTML wrapper are eligible for replacement. Migration attempts those replacements before filling missing READMEs, using the same per-judge limit. Other existing READMEs are left alone. Disable migration to resume normal sync.
 
+New problem READMEs save supported remote images under the problem's `images/` directory. In migration mode, existing problem READMEs are also processed after statement replacement and backfill. `statement_image_limit` bounds image HTTP requests per run (default 100, use 0 to disable); downloads are paced and only supported raster images up to 5 MiB are stored. Unavailable or unsupported images retain their remote links, and migration can retry them on a later run.
+
 ### Layout and templates
 
 ```text

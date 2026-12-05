@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shlex
@@ -59,10 +60,17 @@ def verify_commits(repo, start, end, expected, *, backfill=False):
         if backfill:
             assert Path(path).stem == f"solution-{submission[1]}", path
         changed = set(git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", commit).splitlines())
-        statement = str(Path(path).with_name("README.md"))
-        assert {STATE, path} <= changed <= {STATE, path, statement}, (commit, changed)
+        statement_path = Path(path).with_name("README.md")
+        statement = str(statement_path)
+        assert {STATE, path} <= changed, (commit, changed)
         assert git(repo, "show", f"{commit}:{path}").strip(), path
-        assert git(repo, "show", f"{commit}:{statement}").strip(), statement
+        body = git(repo, "show", f"{commit}:{statement}")
+        assert body.strip(), statement
+        for asset in map(Path, changed - {STATE, path, statement}):
+            assert statement in changed and asset.parent == statement_path.parent / "images", (commit, asset)
+            assert asset.relative_to(statement_path.parent).as_posix() in body, (commit, asset)
+            data = subprocess.check_output(["git", "-C", repo, "show", f"{commit}:{asset}"])
+            assert asset.stem == hashlib.sha256(data).hexdigest(), (commit, asset)
         seen[submission] = entry
         previous = current
     assert expected.keys() <= seen.keys(), f"Missing submissions: {expected.keys() - seen.keys()}"

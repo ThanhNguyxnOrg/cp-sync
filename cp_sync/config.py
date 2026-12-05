@@ -93,6 +93,7 @@ class Config:
     migration_statement_limit: int = 25
     migration_match_limit: int = 600
     migration_refresh_from: str = ""
+    statement_image_limit: int = 100
 
 
 def action_env(name):
@@ -232,7 +233,7 @@ def load(path: Path | None, *, action_inputs=False):
     for key in ("dry_run", "fail_on_judge_error", "migrate_layout"):
         if type(getattr(config, key)) is not bool:
             raise SyncError(f"{key} must be a boolean")
-    for key in ("migration_statement_limit", "migration_match_limit"):
+    for key in ("migration_statement_limit", "migration_match_limit", "statement_image_limit"):
         if type(getattr(config, key)) is not int or getattr(config, key) < 0:
             raise SyncError(f"{key} must be a nonnegative integer")
     if not isinstance(config.migration_refresh_from, str) or (
