@@ -1,5 +1,8 @@
 from dataclasses import replace
 
+from bs4 import BeautifulSoup
+from markdownify import MarkdownConverter
+
 from ..http import HTTPError
 from ..model import (
     ProblemStatement,
@@ -11,6 +14,14 @@ from ..model import (
     urlpart,
 )
 from .base import Adapter, unique_pages
+
+
+def statement_markdown(content):
+    soup = BeautifulSoup(content, "html.parser")
+    for index in soup.select("code sup, code sub, pre sup, pre sub"):
+        marker = "^" if index.name == "sup" else "_"
+        index.replace_with(f"{marker}({index.get_text()})")
+    return MarkdownConverter(heading_style="ATX", sup_symbol="<sup>", sub_symbol="<sub>").convert_soup(soup).strip()
 
 
 class LeetCode(Adapter):
@@ -88,7 +99,8 @@ class LeetCode(Adapter):
     def details(self, submission):
         try:
             details = self.graphql(
-                "query ($id: Int!) { submissionDetails(submissionId: $id) { code question { questionId } } }",
+                "query ($id: Int!) { submissionDetails(submissionId: $id) "
+                "{ code runtimePercentile memoryPercentile question { questionId } } }",
                 id=int(submission.submission_id),
             )["submissionDetails"]
         except HTTPError as error:
@@ -101,6 +113,8 @@ class LeetCode(Adapter):
         return replace(
             submission, code=details.get("code"),
             problem_index=str(question_id).zfill(4) if question_id else "",
+            runtime_percentile=number(details.get("runtimePercentile")),
+            memory_percentile=number(details.get("memoryPercentile")),
         )
 
     def statement(self, submission):
@@ -117,12 +131,18 @@ class LeetCode(Adapter):
                 self.warn_once("statements", f"{error.blocked_by or error}; deferring remaining statement requests")
                 return None
             if error.status in (401, 403, 404):
+                self.warn_once(("statement", submission.problem_id),
+                               f"statement unavailable for {submission.problem_id} ({error})")
                 return None
             raise
         question = data.get("question") or {}
-        if not question.get("content"):
+        content = question.get("content")
+        body = statement_markdown(content) if content else ""
+        if not body:
+            self.warn_once(("statement", submission.problem_id),
+                           f"statement unavailable for {submission.problem_id} (empty content)")
             return None
-        return ProblemStatement(question["content"], {
+        return ProblemStatement(body, {
             "Difficulty": question.get("difficulty", ""),
             "Tags": ", ".join(tag["name"] for tag in question.get("topicTags") or [] if tag.get("name")),
         })

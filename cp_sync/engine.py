@@ -5,10 +5,11 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from string import Formatter
+from time import monotonic
 
 from .judges import ADAPTERS
 from .model import JudgeSyncError, SyncError, language, number, timestamp
-from .presentation import render_statement, solution_text
+from .presentation import render_statement, solution_text, submission_summary
 
 LEETCODE_TEMPLATE = "platforms/leetcode/{problem_index}-{problem_slug}/{file}"
 CODEFORCES_TEMPLATE = "platforms/codeforces/contests/{contest_folder}/{problem_folder}/{file}"
@@ -241,11 +242,13 @@ def run(git, config, *, dry_run=False, adapters=None):
         existing_ids = previous_ids(tracked, judge)
         if judge.mode == "all-accepted" and hasattr(adapter, "skip_submission_ids"):
             adapter.skip_submission_ids = existing_ids | entries.keys()
+        started = monotonic()
         try:
             records = list(adapter.list_submissions())
         except JUDGE_ERRORS as error:
             warn_judge_failure(failures, judge, "history", error)
             continue
+        print(f"{judge.name}: fetched {len(records)} candidate record(s) in {monotonic() - started:.1f}s")
         candidates = select(records, judge, entries, existing_ids)
         for slot, item in candidates:
             pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key))
@@ -311,7 +314,7 @@ def run(git, config, *, dry_run=False, adapters=None):
             ):
                 continue
             raise SyncError(f"refusing to overwrite an existing archive path: {relative}")
-        message = render(judge.commit_message, fields).strip()
+        message = render(judge.commit_message, fields | {"summary": submission_summary(item)}).strip()
         if not message:
             raise SyncError("commit message cannot be empty")
         statement = None

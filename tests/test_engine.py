@@ -4,15 +4,16 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from cp_sync.cli import main
-from cp_sync.config import Config, JudgeConfig, load
+from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
 from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
+from cp_sync.presentation import submission_summary
 
 
 class FixtureAdapter:
@@ -76,14 +77,38 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(config, feeds), 2)
         log = self.git.run("log", "--reverse", "--format=%at %ct %an %s", "HEAD~2..HEAD")
         self.assertEqual(log.splitlines(), [
-            "1700000000 1700000000 Archive Test [dmoj] Problem (1)",
-            "1700000600 1700000600 Archive Test [atcoder] Problem (2)",
+            "1700000000 1700000000 Archive Test [DMOJ] problem. Problem",
+            "1700000600 1700000600 Archive Test [AtCoder] problem. Problem",
         ])
         self.assertEqual((self.work / "platforms/atcoder/problem/README.md").read_text(),
                          "# Problem\n\n[Original problem](https://fixture.test/problem)\n\n<p>Statement</p>\n")
         self.assertIn("| dmoj | 1 |", (self.work / "README.md").read_text())
         self.assertEqual(self.execute(config, feeds), 0)
         self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_commit_subject_metrics_and_workflow_actor_identity(self):
+        config_path = self.work / "cp-sync.yml"
+        config_path.write_text(
+            "judges: {leetcode: {handle: alice}, codeforces: {handle: alice, mode: all-accepted, verdicts: all}}"
+        )
+        with patch.dict(os.environ, {"GITHUB_ACTOR": "owner", "GITHUB_ACTOR_ID": "42"}, clear=True):
+            config = load(config_path, action_inputs=True)
+        config_path.unlink()
+        submitted = int((datetime.now(UTC) - timedelta(days=304)).timestamp())
+        accepted = record("leetcode", 1, submitted, runtime=432, memory=22.2,
+                          runtime_percentile=22.8, memory_percentile=98.08,
+                          problem_index="3860", problem_name="Resulting String After Adjacent Removals")
+        rejected = record("codeforces", 2, submitted + 1, verdict="wrong_answer", runtime=0,
+                          contest_id="1950", problem_index="A")
+        self.assertEqual(self.execute(config, {"leetcode": [accepted], "codeforces": [rejected]}), 2)
+        self.assertEqual(self.git.run("log", "--reverse", "--format=%s", "HEAD~2..HEAD").splitlines(), [
+            "[LeetCode] 3860. Resulting String After Adjacent Removals - Runtime 432 ms (22.80%), Memory 22.2 MB (98.08%)",
+            "[Codeforces] 1950A. Problem - Wrong Answer - Runtime 0 ms",
+        ])
+        self.assertEqual(
+            self.git.run("log", "-1", "--format=%an <%ae> %cn <%ce> %at %ct", "HEAD^").strip(),
+            f"owner <42+owner@users.noreply.github.com> owner <42+owner@users.noreply.github.com> {submitted} {submitted}",
+        )
 
     def test_public_preview_reports_metadata_but_cannot_write(self):
         config = Config([JudgeConfig("codeforces", handle="alice", public_only=True)])
@@ -94,6 +119,29 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(self.execute(config, {"codeforces": [item]}, dry_run=True), 0)
         self.assertIn("Would archive public metadata for codeforces submission 1", output.getvalue())
         self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_each_judge_puts_its_problem_code_before_the_title(self):
+        cases = {
+            "leetcode": ("LeetCode", "two-sum", "1", {"problem_index": "0001"}),
+            "codeforces": ("Codeforces", "1950-A", "1950A", {"contest_id": "1950", "problem_index": "A"}),
+            "atcoder": ("AtCoder", "abc300_a", "abc300_a", {}),
+            "hackerrank": ("HackerRank", "30-arrays", "30-arrays", {}),
+            "dmoj": ("DMOJ", "ccc24j1", "ccc24j1", {}),
+            "vnoj": ("VNOJ", "nkflow", "nkflow", {}),
+            "cses": ("CSES", "1068", "1068", {}),
+            "aizu": ("Aizu", "ITP1_1_A", "ITP1_1_A", {}),
+            "library-checker": ("Library Checker", "aplusb", "aplusb", {}),
+            "yukicoder": ("yukicoder", "3823", "3823", {}),
+            "kattis": ("Kattis", "hello", "hello", {}),
+            "timus": ("Timus", "1000", "1000", {}),
+            "spoj": ("SPOJ", "TEST", "TEST", {}),
+            "codechef": ("CodeChef", "FLOW001", "FLOW001", {}),
+        }
+        self.assertEqual(set(cases), set(JUDGES))
+        for judge, (label, problem_id, code, fields) in cases.items():
+            with self.subTest(judge=judge):
+                item = record(judge, 1, 1700000000, problem_id=problem_id, **fields)
+                self.assertEqual(submission_summary(item), f"[{label}] {code}. Problem")
 
     def test_git_and_state_preserve_the_utc_instant_from_an_explicit_offset(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", mode="all-accepted")])
@@ -148,7 +196,7 @@ class EngineTests(unittest.TestCase):
             "solutions/aizu/problem/README.md",
         ])
         self.assertEqual(self.git.run("log", "--format=%s", "HEAD~3..HEAD").splitlines(), [
-            "[library-checker] Problem (5)", "[library-checker] Problem (6)", "[aizu] Problem (3)",
+            "[Library Checker] problem. Problem", "[Library Checker] problem. Problem", "[Aizu] problem. Problem",
         ])
 
     def test_best_replaces_managed_file_across_languages_only_with_a_better_result(self):

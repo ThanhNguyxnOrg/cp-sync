@@ -98,6 +98,7 @@ The [all-judges template](examples/sync-all-judges.yml) also maps these options 
 | — | `push` | `true`; use `false` to keep commits in the local checkout. |
 | — | `config` | Reads `cp-sync.yml` if present. Set another path to load it instead. |
 | — | `repository-path` | `.`; set the relative path if the archive was checked out into a subdirectory. |
+| — | `commit-author-name`, `commit-author-email` | Workflow actor and GitHub noreply email. Override both to keep one account as the author across manual and scheduled runs. |
 
 ### Judge input reference
 
@@ -134,8 +135,8 @@ Top-level settings:
 | --- | --- | --- |
 | `judges` | Empty | Map of judge names to configuration. At least one judge must be configured through YAML or action handle inputs. See the [judge guide](docs/judges.md#repository-variables-and-secrets) for all names. |
 | `defaults` | Empty | Defaults for `mode`, `verdicts`, `languages`, `since`, `max_submissions`, `path_template`, `commit_message`, `write_statement`, and `solution_header`. Judge settings override these. |
-| `author_name` | `cp-sync[bot]` | Git author name. |
-| `author_email` | `cp-sync@users.noreply.github.com` | Git author email; use your GitHub verified or noreply email if you want the commits attributed to you. |
+| `author_name` | Workflow actor in Actions; `cp-sync[bot]` in the CLI | Git author name. The `commit-author-name` input wins over this setting. |
+| `author_email` | `<actor_id>+<actor>@users.noreply.github.com` in Actions; `cp-sync@users.noreply.github.com` in the CLI | Git author email; use your GitHub verified or noreply email for attribution. The `commit-author-email` input wins over this setting. |
 | `committer_name`, `committer_email` | Match author | Git committer identity. |
 | `state_file` | `.cp-sync/state.json` | Versioned resume state. Commit and retain this file. |
 | `stats_readme` | Disabled | Set e.g. `README.md` to create/update only the section delimited by `cp-sync:stats` comments. Counts managed solution slots; excludes adopted legacy files and does not claim to count problems on the judge. |
@@ -154,8 +155,8 @@ Settings on each judge:
 | `since` | Entire available history | Inclusive ISO date/time or Unix timestamp. A date alone means midnight UTC. |
 | `max_submissions` | `0` | Maximum new commits per judge per run. Zero is unlimited; use a bounded value for first imports. Applies to archives, not API requests. |
 | `path_template` | Judge layout below | Relative solution path; see placeholders below. |
-| `commit_message` | `[{judge}] {problem_name} ({submission_id})` | Commit message template. |
-| `write_statement` | `true` | Write `README.md` next to the solution if available. Include title, problem link, and limits/tags/difficulty when available. Existing READMEs are never overwritten. |
+| `commit_message` | `{summary}` | Commit message template. Defaults to the judge, problem ID and title, then available runtime and memory. |
+| `write_statement` | `true` | Write `README.md` next to the solution if available. Include title, problem link, and limits/tags/difficulty when available. LeetCode statement bodies are converted to Markdown. Existing READMEs are never overwritten. |
 | `solution_header` | `false` | Add metadata in language-appropriate comments. Unknown or unsupported languages retain unmodified source; existing managed solutions are not rewritten just to add headers. |
 | `credentials` | Judge defaults | Map credential keys to **environment variable names**, never values (e.g. `credentials: {session: PERSONAL_LC_SESSION}`). Keys and default names are listed in the [judge guide](docs/judges.md). |
 | `base_url` | Judge default | HTTPS origin with no path. Intended for trusted DMOJ-family installations; never send a session cookie to an origin you do not control or trust. |
@@ -192,6 +193,8 @@ platforms/{judge}/<problem-id>-<title-slug>/<file>  # Other judges
 Use `{file}` unless you need another naming convention. Include `{submission_id}` or `{file}` in all-accepted mode to keep paths distinct. `{ext}` has no leading dot. Non-Accepted files get an automatic verdict suffix, e.g. `123-wrong_answer.cpp`, even with custom templates, so they never replace accepted solutions.
 
 Both templates accept `judge`, `handle`, `mode`, `contest_id`, `contest_slug`, `contest_folder`, `problem_id`, `problem_index`, `problem_slug`, `problem_name`, `problem_folder`, `submission_id`, `verdict`, `language`, `lang`, `ext`, `file`, `url`, `problem_url`, `date`, `timestamp`, `score`, `runtime`, and `memory`. Use slugs/IDs rather than display labels and URLs in file paths. Exact score/runtime/memory units, where available, are judge-specific.
+
+`{title}` aliases `{problem_name}`, and `{runtime_percentile}` and `{memory_percentile}` expose the raw percentiles when available. The commit-only `{summary}` renders subjects such as `[LeetCode] 3860. Resulting String After Adjacent Removals - Runtime 432 ms (22.80%), Memory 22.2 MB (98.08%)`. It omits unavailable metrics and percentiles, and adds the verdict before the metrics for non-Accepted attempts.
 
 Sync state is checked before downloading selected source, and statements are cached per problem during each run. Public history may still be rescanned so older backfills, broadened verdict filters and previously unavailable source can be discovered. If a judge denies a statement, source can still be archived.
 

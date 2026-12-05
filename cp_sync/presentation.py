@@ -1,6 +1,18 @@
 import re
 
-from .model import ProblemStatement, language
+from .model import ProblemStatement, language, number
+
+JUDGE_LABELS = {
+    "leetcode": "LeetCode", "codeforces": "Codeforces", "atcoder": "AtCoder", "hackerrank": "HackerRank",
+    "dmoj": "DMOJ", "vnoj": "VNOJ", "cses": "CSES", "aizu": "Aizu",
+    "library-checker": "Library Checker", "yukicoder": "yukicoder", "kattis": "Kattis",
+    "timus": "Timus", "spoj": "SPOJ", "codechef": "CodeChef",
+}
+METRIC_UNITS = {
+    "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
+    "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
+    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"),
+}
 
 COMMENT_PREFIXES = {
     **dict.fromkeys(("cpp", "c", "cs", "java", "js", "ts", "kt", "rs", "go", "swift", "scala", "dart", "d"), "//"),
@@ -13,6 +25,36 @@ COMMENT_PREFIXES = {
 
 def one_line(text):
     return " ".join(str(text).split())
+
+
+def submission_summary(item):
+    units = METRIC_UNITS.get(item.judge, ("", ""))
+    metrics = []
+    for label, raw, percentile, unit in (
+        ("Runtime", item.runtime, item.runtime_percentile, units[0]),
+        ("Memory", item.memory, item.memory_percentile, units[1]),
+    ):
+        value = number(raw)
+        if value is None:
+            continue
+        amount = f"{value:g}" + (f" {unit}" if unit else "")
+        pct = number(percentile)
+        if pct is not None and pct <= 100:
+            amount += f" ({pct:.2f}%)"
+        metrics.append(f"{label} {amount}")
+    problem_id = item.problem_id
+    if item.judge == "leetcode" and item.problem_index:
+        problem_id = item.problem_index.lstrip("0") or item.problem_index
+    elif item.judge == "codeforces" and item.contest_id and item.problem_index:
+        problem_id = item.contest_id + item.problem_index
+    title = one_line(item.problem_name)
+    problem = f"{one_line(problem_id)}. {title}" if problem_id else title
+    parts = [f"[{JUDGE_LABELS.get(item.judge, item.judge)}] {problem}"]
+    if item.verdict != "accepted":
+        parts.append(item.verdict.replace("_", " ").title())
+    if metrics:
+        parts.append(", ".join(metrics))
+    return " - ".join(parts)
 
 
 def render_statement(item, statement):

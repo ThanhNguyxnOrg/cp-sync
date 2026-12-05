@@ -12,7 +12,7 @@ JUDGES = (
     "aizu", "library-checker", "yukicoder", "kattis", "timus", "spoj", "codechef",
 )
 MODES = ("best", "best-per-language", "latest", "all-accepted", "latest-per-language")
-DEFAULT_MESSAGE = "[{judge}] {problem_name} ({submission_id})"
+DEFAULT_MESSAGE = "{summary}"
 ACTION_CREDENTIALS = {
     "leetcode": {"session": "session", "csrf": "csrf-token"},
     "codeforces": {"api_key": "api-key", "api_secret": "api-secret"},
@@ -141,6 +141,16 @@ def load(path: Path | None, *, action_inputs=False):
     if raw is None:
         raw = {}
     keys(raw, set(Config.__dataclass_fields__) | {"defaults"}, "config")
+    if action_inputs:
+        actor = os.environ.get("GITHUB_ACTOR", "").strip()
+        actor_id = os.environ.get("GITHUB_ACTOR_ID", "").strip()
+        if actor:
+            raw.setdefault("author_name", actor)
+            address = f"{actor_id}+{actor}" if actor_id else actor
+            raw.setdefault("author_email", f"{address}@users.noreply.github.com")
+        for field in ("name", "email"):
+            if override := os.environ.get(action_env(f"commit-author-{field}"), "").strip():
+                raw[f"author_{field}"] = override
     defaults = raw.pop("defaults", {})
     keys(
         defaults,
