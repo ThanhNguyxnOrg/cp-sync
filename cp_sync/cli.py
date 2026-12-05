@@ -5,6 +5,7 @@ from pathlib import Path
 from .config import load
 from .engine import run
 from .git import Git
+from .migration import migrate_archive
 from .model import JudgeSyncError, SyncError
 
 
@@ -25,7 +26,8 @@ def main(argv=None):
             before = git.command("rev-parse", "--verify", "HEAD").stdout
         failure = None
         try:
-            run(git, config, dry_run=args.dry_run)
+            action = migrate_archive if config.migrate_layout else run
+            action(git, config, dry_run=args.dry_run)
         except JudgeSyncError as error:
             failure = error
         if push_changes and git.command("rev-parse", "--verify", "HEAD").stdout != before:

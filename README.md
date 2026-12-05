@@ -175,9 +175,15 @@ Settings on each judge:
 | `latest` | The newest matching submission per problem and verdict. |
 | `latest-per-language` | The newest matching submission per problem, verdict and normalized language. |
 
-Modes keep separate state. To keep an archive created with an earlier release's defaults, explicitly set `latest-per-language` for LeetCode or `all-accepted` for the other judges before upgrading. If switching modes would reuse a managed filename (for example, both `best` and `latest` can write `solution.cpp`), choose a different `path_template` such as `platforms/{judge}/{mode}/{problem_id}/{file}` for the new mode. Changing modes does not delete or migrate earlier archives. Include a distinct problem directory to keep each statement separate; switching on statements does not by itself revisit already archived submissions.
+Modes keep separate state. Changing modes alone does not migrate earlier archives. If a custom template would reuse a path across modes, use a distinct path such as `platforms/{judge}/{mode}/{problem_id}/{file}`. Include a distinct problem directory to keep each statement separate; switching on statements does not by itself revisit archived submissions.
 
-The latest/best modes replace the *managed* previous file when a better match becomes available; Git retains the old version. An inaccessible or missing winning source is not marked archived, and a later run retries it instead of committing a placeholder. Mode or path changes are archive migrations: use a separate destination or explicitly migrate the tracked state, rather than expecting old managed files to be deleted.
+The latest/best modes replace the *managed* previous file when a better match becomes available. Solutions preserved by layout migration also retain their own archived path. An inaccessible or missing winning source is not marked archived and retries later.
+
+### Migrating an existing archive
+
+Set the top-level `migrate_layout: true` and check out full Git history. This runs reconciliation instead of normal sync. Start with a dry-run; it reports renames, paths left unmatched, state remaps, and actual statement availability without writing files or committing. Reconciliation keeps tracked sources in their existing problem folders and leaves ambiguous matches unchanged. For older LeetCode folders with multiple solutions, it checks authenticated submission content, language and, when needed to distinguish identical sources, the Git author timestamp.
+
+`migration_statement_limit` (default 25 per judge) and `migration_match_limit` (default 600 LeetCode detail lookups) bound each run; use 0 to disable that work. A write run checkpoints its progress so subsequent runs can resume. Missing statements are retried. To refresh generated HackerRank HTML from a specific earlier import, set `migration_refresh_from` to the full SHA just before that import: only HackerRank READMEs added after that commit that still contain the legacy challenge HTML wrapper are eligible for replacement. Other existing READMEs are left alone. Disable migration to resume normal sync.
 
 ### Layout and templates
 
@@ -188,9 +194,9 @@ platforms/hackerrank/master/30-arrays/<file>
 platforms/{judge}/<problem-id>-<title-slug>/<file>  # Other judges
 ```
 
-`{file}` is `<submission-id>.<ext>` in all-accepted, `solution-<lang>.<ext>` in per-language modes, and `solution.<ext>` in best/latest. LeetCode uses `solution.<ext>` in latest-per-language to match the reference archive. New default problem folders for other judges use the ID and title slug without repeating a title that already matches the ID; existing ID-only folders are reused. Explicit templates and the three reference layouts above are unchanged. A problem README includes its title, original link, and available limits, difficulty, and tags. An optional solution header adds title, links, submission ID, verdict, language, metrics, and UTC date using the source language's comment syntax.
+`{file}` is `solution.<ext>` in best mode and `solution-<submission-id>.<ext>` in every other mode. New default problem folders for other judges use the ID and title slug without repeating a title that already matches the ID; existing ID-only folders are reused. A problem README includes its title, original link, and available limits, difficulty, and tags. An optional solution header adds title, links, submission ID, verdict, language, metrics, and UTC date using the source language's comment syntax.
 
-Use `{file}` unless you need another naming convention. Include `{submission_id}` or `{file}` in all-accepted mode to keep paths distinct. `{ext}` has no leading dot. Non-Accepted files get an automatic verdict suffix, e.g. `123-wrong_answer.cpp`, even with custom templates, so they never replace accepted solutions.
+Use `{file}` unless you need another naming convention. Include `{submission_id}` or `{file}` in all-accepted mode to keep paths distinct. `{ext}` has no leading dot. With custom templates, non-Accepted files get an automatic verdict suffix, e.g. `123-wrong_answer.cpp`, so they never replace accepted solutions.
 
 Both templates accept `judge`, `handle`, `mode`, `contest_id`, `contest_slug`, `contest_folder`, `problem_id`, `problem_index`, `problem_slug`, `problem_name`, `problem_folder`, `submission_id`, `verdict`, `language`, `lang`, `ext`, `file`, `url`, `problem_url`, `date`, `timestamp`, `score`, `runtime`, and `memory`. Use slugs/IDs rather than display labels and URLs in file paths. Exact score/runtime/memory units, where available, are judge-specific.
 

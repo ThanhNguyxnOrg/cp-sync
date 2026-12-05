@@ -57,7 +57,7 @@ def verify_commits(repo, start, end, expected, *, backfill=False):
             assert line.endswith(f"> {date}"), line
         path = entry["path"]
         if backfill:
-            assert Path(path).stem.startswith(f"{submission[1]}-"), path
+            assert Path(path).stem == f"solution-{submission[1]}", path
         changed = set(git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", commit).splitlines())
         statement = str(Path(path).with_name("README.md"))
         assert {STATE, path} <= changed <= {STATE, path, statement}, (commit, changed)
@@ -87,8 +87,8 @@ def main():
         {submission: date for submission, (date, _) in NON_ACCEPTED.items()},
         backfill=True,
     )
-    for submission, (_, verdict) in NON_ACCEPTED.items():
-        assert Path(backfilled[submission]["path"]).stem == f"{submission[1]}-{verdict}"
+    for submission in NON_ACCEPTED:
+        assert Path(backfilled[submission]["path"]).stem == f"solution-{submission[1]}"
     for entry in accepted.values():
         path = entry["path"]
         assert git(accepted_repo, "rev-parse", f"{accepted_head}:{path}") == git(
