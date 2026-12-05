@@ -5,7 +5,10 @@ branding:
   color: purple
 inputs:
   config:
-    description: Optional YAML path relative to the workspace. An existing cp-sync.yml is used if omitted.
+    description: Optional YAML path relative to the archive repository. An existing cp-sync.yml is used if omitted.
+  repository-path:
+    description: Path relative to the workspace of the Git repository to archive into.
+    default: '.'
   dry-run:
     description: Fetch and preview submissions without writing or pushing commits.
     default: 'false'
@@ -84,6 +87,7 @@ runs:
       shell: bash
       env:
         CP_SYNC_CONFIG: ${{ inputs.config }}
+        CP_SYNC_REPOSITORY_PATH: ${{ inputs.repository-path }}
         CP_SYNC_DRY_RUN: ${{ inputs.dry-run }}
         CP_SYNC_PUSH: ${{ inputs.push }}
         CP_SYNC_INPUT_MODE: ${{ inputs.mode }}
@@ -119,11 +123,18 @@ runs:
         CP_SYNC_INPUT_CODECHEF_COOKIE: ${{ inputs.codechef-cookie }}
       run: |
         set -euo pipefail
+        workspace="$(cd -- "$GITHUB_WORKSPACE" && pwd -P)"
+        repository="$(cd -- "$workspace/$CP_SYNC_REPOSITORY_PATH" && pwd -P)"
+        if [[ "$repository" != "$workspace" && "$repository" != "$workspace/"* ]] ||
+           [[ "$(git -C "$repository" rev-parse --show-toplevel)" != "$repository" ]]; then
+          echo 'repository-path must identify a Git repository root inside the workspace' >&2
+          exit 1
+        fi
         venv="$(mktemp -d "$RUNNER_TEMP/cp-sync.XXXXXX")"
         trap 'rm -rf "$venv"' EXIT
         python -m venv "$venv"
         "$venv/bin/python" -m pip install "$GITHUB_ACTION_PATH"
-        args=(--action-inputs --workspace "$GITHUB_WORKSPACE")
+        args=(--action-inputs --workspace "$repository")
         if [[ -n "$CP_SYNC_CONFIG" ]]; then
           args+=(--config "$CP_SYNC_CONFIG")
         fi
@@ -137,5 +148,5 @@ runs:
           false) ;;
           *) echo 'push must be true or false'; exit 1 ;;
         esac
-        cd "$GITHUB_WORKSPACE"
+        cd -- "$repository"
         "$venv/bin/cp-sync" "${args[@]}"

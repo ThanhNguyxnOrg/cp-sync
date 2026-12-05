@@ -119,6 +119,8 @@ Set these optional **repository variables** in the copy-paste workflow. If you w
 
 For per-judge options, put an optional [advanced config](examples/cp-sync.yml) at `cp-sync.yml` in the archive root, or set the action's `config` input to another path. A non-empty handle input replaces YAML's `handle` or `handle_env` and enables that judge even if YAML marks it disabled. Non-empty credential inputs replace just their matching YAML credential mappings. Empty inputs leave YAML unchanged. The CLI still reads YAML by default.
 
+If you check out the archive into a subdirectory (for example, with `actions/checkout` and `path: archive`), pass `repository-path: archive`. Relative `config` paths and automatic `cp-sync.yml` discovery use that checkout root; pushes go to that checkout's `origin`.
+
 ### YAML configuration reference
 
 Top-level settings:

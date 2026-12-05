@@ -1,0 +1,12 @@
+defaults:
+  max_submissions: 12
+judges:
+  aizu:
+    handle: knuth
+    since: 2022-08-27T09:49:37Z
+  yukicoder:
+    handle: '18761'
+    since: 2026-12-05T00:58:14Z
+  library-checker:
+    handle: almost_fainted
+    since: 2026-11-27T02:46:19Z
