@@ -22,9 +22,9 @@ def render_statement(item, statement):
     if not body:
         return None
     lines = [f"# {one_line(item.problem_name)}", "", f"[Original problem]({item.problem_url})"]
-    metadata = item.problem_metadata | statement.metadata
+    metadata = {key: value for key, value in (item.problem_metadata | statement.metadata).items() if value}
     if metadata:
-        lines.extend(["", *(f"- **{key}:** {one_line(value)}" for key, value in metadata.items() if value)])
+        lines.extend(["", *(f"- **{key}:** {one_line(value)}" for key, value in metadata.items())])
     return "\n".join([*lines, "", body, ""])
 
 
@@ -35,7 +35,8 @@ def solution_text(item, with_header):
         return code
 
     data = [
-        ("Problem", item.problem_url), ("Submission", item.url), ("Verdict", item.verdict),
+        ("Problem", item.problem_name), ("Problem URL", item.problem_url),
+        ("Submission ID", item.submission_id), ("Submission", item.url), ("Verdict", item.verdict),
         ("Language", item.language), ("Runtime", item.runtime), ("Memory", item.memory),
         ("Submitted at", item.submitted_at.isoformat()),
     ]

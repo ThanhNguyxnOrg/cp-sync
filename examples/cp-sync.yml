@@ -1,6 +1,6 @@
 # Optional advanced configuration. The example workflow supplies handles and credentials.
 defaults:
-  mode: all-accepted
+  mode: best
   max_submissions: 100
 
 # To override a judge's defaults, add it here and set its repository handle variable.

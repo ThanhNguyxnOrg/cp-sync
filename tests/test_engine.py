@@ -12,7 +12,7 @@ from cp_sync.cli import main
 from cp_sync.config import Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
-from cp_sync.model import Submission, SyncError, timestamp
+from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
 
 
 class FixtureAdapter:
@@ -96,7 +96,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("status", "--porcelain"), "")
 
     def test_git_and_state_preserve_the_utc_instant_from_an_explicit_offset(self):
-        settings = Config([JudgeConfig("atcoder", handle="alice")])
+        settings = Config([JudgeConfig("atcoder", handle="alice", mode="all-accepted")])
         item = record("atcoder", 1, 1700000000,
                       submitted_at=datetime.fromisoformat("2025-05-04T00:30:00.123456+09:00"))
         self.assertEqual(self.execute(settings, {"atcoder": [item]}), 1)
@@ -164,6 +164,26 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("log", "-1", "--format=%at %ct").strip(), "1699999999 1699999999")
         self.assertEqual(self.execute(settings, {"atcoder": [fast, slow, original]}), 0)
 
+    def test_default_best_is_accepted_then_runtime_memory_and_earliest(self):
+        judge = JudgeConfig("aizu", handle="alice", verdicts=("all",), write_statement=False)
+        items = [
+            record("aizu", 1, 1700000001, runtime=8, memory=4),
+            record("aizu", 2, 1700000002, runtime=8, memory=4),
+            record("aizu", 3, 1700000000, runtime=8, memory=9),
+            record("aizu", 4, 1700000000, runtime=9, memory=1),
+            record("aizu", 5, 1700000000, runtime=1, memory=1, verdict="wrong_answer"),
+            record("aizu", 6, 1700000000, runtime=10, memory=1, language="Python"),
+            record("aizu", 7, 1700000003, runtime=7, memory=1, language="Python"),
+        ]
+        self.assertEqual(self.execute(Config([judge]), {"aizu": items[:-1]}), 1)
+        solution = self.work / "platforms/aizu/problem/solution.cpp"
+        self.assertEqual(solution.read_text(), "// code 1\n")
+        self.assertEqual(self.execute(Config([judge]), {"aizu": list(reversed(items[:-1]))}), 0)
+        judge.mode = "best-per-language"
+        self.assertEqual(self.execute(Config([judge]), {"aizu": items}), 2)
+        self.assertEqual((solution.parent / "solution-cpp.cpp").read_text(), "// code 1\n")
+        self.assertEqual((solution.parent / "solution-python.py").read_text(), "// code 7\n")
+
     def test_latest_keeps_attempts_apart_and_writes_header_after_shebang(self):
         config = Config([JudgeConfig("aizu", handle="alice", mode="latest", verdicts=("all",),
                                     solution_header=True, write_statement=False,
@@ -209,7 +229,7 @@ class EngineTests(unittest.TestCase):
         self.assertTrue((folder / "solution-fortran.txt").is_file())
 
     def test_rejects_colliding_slots_even_in_preview_or_with_identical_source(self):
-        judge = JudgeConfig("aizu", handle="alice", path_template="archive/solution.cpp")
+        judge = JudgeConfig("aizu", handle="alice", mode="all-accepted", path_template="archive/solution.cpp")
         config = Config([judge])
         first = record("aizu", 1, 1700000000)
         second = record("aizu", 2, 1700000001, code=first.code)
@@ -227,7 +247,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(config, feeds), 0)
 
     def test_verdict_backfill_and_statement_failure_are_incremental(self):
-        judge = JudgeConfig("aizu", handle="alice")
+        judge = JudgeConfig("aizu", handle="alice", mode="all-accepted")
         config = Config([judge])
         feeds = {"aizu": [record("aizu", 1, 1700000001),
                           record("aizu", 2, 1700000002, verdict="wrong_answer"),
@@ -262,8 +282,8 @@ class EngineTests(unittest.TestCase):
             JudgeConfig("leetcode", handle="alice", mode="latest-per-language",
                         legacy_commit_prefix="[LeetCode Archive Sync]",
                         path_template="platforms/leetcode/{problem_index}-{problem_slug}/solution.{ext}"),
-            JudgeConfig("codeforces", handle="alice"),
-            JudgeConfig("hackerrank", handle="alice"),
+            JudgeConfig("codeforces", handle="alice", mode="all-accepted"),
+            JudgeConfig("hackerrank", handle="alice", mode="all-accepted"),
         ])
         old = record("leetcode", 7, 1700000000, problem_name="Two Sum", problem_id="two-sum",
                      problem_index="0001")
@@ -277,8 +297,138 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(settings, feeds | {"leetcode": [old, new]}), 1)
         self.assertEqual((self.work / next(iter(paths))).read_text(), "// code 8\n")
 
+    def test_deleting_a_solution_keeps_the_sync_checkpoint(self):
+        settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", write_statement=False)])
+        feeds = {"aizu": [record("aizu", 1, 1700000000)]}
+        path = "platforms/aizu/problem/1.cpp"
+        self.assertEqual(self.execute(settings, feeds), 1)
+        state = (self.work / settings.state_file).read_bytes()
+        self.git.run("rm", path)
+        self.git.run("commit", "-m", "Delete the archived solution")
+        head = self.git.run("rev-parse", "HEAD")
+        with patch.object(FixtureAdapter, "source", side_effect=AssertionError("source requested")):
+            self.assertEqual(self.execute(settings, feeds), 0)
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+        self.assertFalse((self.work / path).exists())
+        self.assertEqual((self.work / settings.state_file).read_bytes(), state)
+
+    def test_cli_restores_and_pushes_deleted_state_without_solution_commits(self):
+        settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", write_statement=False)])
+        feeds = {"aizu": [record("aizu", 1, 1700000000), record("aizu", 2, 1700000001)]}
+        self.assertEqual(self.execute(settings, feeds), 2)
+        state = (self.work / settings.state_file).read_bytes()
+        self.git.run("rm", settings.state_file, "platforms/aizu/problem/2.cpp")
+        self.git.run("commit", "-m", "Delete the state and one solution")
+        deleted_head = self.git.run("rev-parse", "HEAD")
+        remote = self.root / "origin.git"
+        self.git.run("init", "--bare", "-b", "main", str(remote))
+        self.git.run("remote", "add", "origin", str(remote))
+        self.git.run("push", "origin", "main")
+        config_file = self.root / "settings.yml"
+        config_file.write_text("judges: {aizu: {handle: alice, mode: all-accepted, write_statement: false}}")
+        args = ["--config", str(config_file), "--workspace", str(self.work), "--push"]
+        with (patch.dict("cp_sync.engine.ADAPTERS", {"aizu": lambda _: FixtureAdapter(feeds["aizu"])}),
+              patch.object(FixtureAdapter, "source", side_effect=AssertionError("source requested"))):
+            self.assertEqual(main(args + ["--dry-run"]), 0)
+            self.assertFalse((self.work / settings.state_file).exists())
+            self.assertEqual(main(args), 0)
+            self.assertEqual(main(args), 0)
+        self.assertEqual(self.git.run("rev-list", "--count", f"{deleted_head.strip()}..HEAD").strip(), "1")
+        self.assertEqual(self.git.run("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").strip(),
+                         settings.state_file)
+        self.assertEqual((self.work / settings.state_file).read_bytes(), state)
+        self.assertFalse((self.work / "platforms/aizu/problem/2.cpp").exists())
+        self.assertEqual(self.git.run("rev-parse", "HEAD").split()[0],
+                         self.git.run("ls-remote", "origin", "refs/heads/main").split()[0])
+
+    def test_cli_isolates_judge_failures_and_pushes_even_in_strict_mode(self):
+        class BrokenHistory(FixtureAdapter):
+            def list_submissions(self):
+                yield record("hackerrank", 3, 1700000000)
+                raise SyncError("submission history unavailable")
+
+        class BrokenSource(FixtureAdapter):
+            def source(self, item):
+                raise SyncError("source unavailable")
+
+        config_file = self.root / "settings.yml"
+        judges = "judges: {hackerrank: {handle: alice}, codeforces: {handle: alice}, aizu: {handle: alice}}"
+        remote = self.root / "origin.git"
+        self.git.run("init", "--bare", "-b", "main", str(remote))
+        self.git.run("remote", "add", "origin", str(remote))
+        self.git.run("push", "origin", "main")
+        args = ["--config", str(config_file), "--workspace", str(self.work), "--push"]
+        adapters = {
+            "hackerrank": lambda _: BrokenHistory([]),
+            "codeforces": lambda _: BrokenSource([record("codeforces", 2, 1700000000)]),
+            "aizu": lambda _: FixtureAdapter([record("aizu", 1, 1700000001)]),
+        }
+        with (patch.dict("cp_sync.engine.ADAPTERS", adapters),
+              redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors):
+            config_file.write_text(judges)
+            self.assertEqual(main(args + ["--dry-run"]), 0)
+            config_file.write_text(judges + "\nfail_on_judge_error: true")
+            self.assertEqual(main(args), 1)
+        self.assertIn("hackerrank: history failed (submission history unavailable)", output.getvalue())
+        self.assertIn("codeforces: source failed (source unavailable)", output.getvalue())
+        self.assertIn("judge synchronization failed: codeforces, hackerrank", errors.getvalue())
+        self.assertEqual(self.git.run("ls-files").splitlines(),
+                         [".cp-sync/state.json", "platforms/aizu/problem/README.md", "platforms/aizu/problem/solution.cpp"])
+        self.assertEqual(self.git.run("rev-parse", "HEAD").split()[0],
+                         self.git.run("ls-remote", "origin", "refs/heads/main").split()[0])
+
+    def test_new_problem_folders_use_titles_without_moving_existing_archives(self):
+        settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", solution_header=True)])
+        existing = self.work / "platforms/aizu/0001/README.md"
+        existing.parent.mkdir(parents=True)
+        existing.write_text("Existing statement")
+        self.git.run("add", str(existing.relative_to(self.work)))
+        self.git.run("commit", "-m", "Existing ID-only directory")
+        old = record("aizu", 1, 1700000000, problem_id="0001", problem_name="Old Problem")
+        new = record("aizu", 2, 1700000001, problem_id="0002", problem_name="Café & Graphs")
+        with patch.object(FixtureAdapter, "statement", return_value=ProblemStatement(
+            "Statement text.", {"Time limit": "1 sec", "Tags": "graphs"},
+        )):
+            self.assertEqual(self.execute(settings, {"aizu": [old, new]}), 2)
+        self.assertTrue((existing.parent / "1.cpp").exists())
+        self.assertEqual(existing.read_text(), "Existing statement")
+        folder = self.work / "platforms/aizu/0002-cafe-graphs"
+        self.assertIn("// Problem: Café & Graphs\n// Problem URL: https://fixture.test/problem\n// Submission ID: 2\n",
+                      (folder / "2.cpp").read_text())
+        self.assertIn("# Café & Graphs\n\n[Original problem]", (folder / "README.md").read_text())
+        self.assertIn("- **Time limit:** 1 sec\n- **Tags:** graphs", (folder / "README.md").read_text())
+        renamed = record("aizu", 3, 1700000002, problem_id="0002", problem_name="A New Title")
+        self.assertEqual(self.execute(settings, {"aizu": [renamed]}), 1)
+        self.assertTrue((folder / "3.cpp").exists())
+
+    def test_deleted_legacy_leetcode_path_is_skipped_before_downloading_source(self):
+        path = "platforms/leetcode/0001-two-sum/solution.cpp"
+        solution = self.work / path
+        solution.parent.mkdir(parents=True)
+        solution.write_text("// legacy")
+        self.git.run("add", path)
+        self.git.run("commit", "-m", "[LeetCode Archive Sync] Two Sum",
+                     env={"GIT_COMMITTER_DATE": "2023-11-14T22:13:20+00:00"})
+        self.git.run("rm", path)
+        self.git.run("commit", "-m", "Delete the legacy solution")
+        head = self.git.run("rev-parse", "HEAD")
+        settings = Config([JudgeConfig(
+            "leetcode", handle="alice", mode="latest-per-language", legacy_commit_prefix="[LeetCode Archive Sync]",
+        )])
+        old = record("leetcode", 1, 1700000000, problem_name="Two Sum", problem_id="two-sum")
+        other = record("leetcode", 2, 1700000000, problem_name="Another Problem", problem_id="another-problem")
+        with (patch.object(FixtureAdapter, "problem_index", return_value="0001", create=True),
+              patch.object(FixtureAdapter, "source", side_effect=AssertionError("source requested"))):
+            self.assertEqual(self.execute(settings, {"leetcode": [old]}), 0)
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+        self.assertFalse(solution.exists())
+        self.assertFalse((self.work / settings.state_file).exists())
+        with patch.object(FixtureAdapter, "problem_index", return_value="0002", create=True):
+            self.assertEqual(self.execute(settings, {"leetcode": [other]}), 1)
+        self.assertTrue((self.work / "platforms/leetcode/0002-another-problem/solution.cpp").exists())
+
     def test_limit_can_resume_and_missing_source_is_not_checkpointed(self):
-        settings = Config([JudgeConfig("atcoder", handle="alice", max_submissions=1)])
+        settings = Config([JudgeConfig("atcoder", handle="alice", mode="all-accepted", max_submissions=1)])
         missing = record("atcoder", 1, 1700000000, code=None)
         second = record("atcoder", 2, 1700000001)
         third = record("atcoder", 3, 1700000002)

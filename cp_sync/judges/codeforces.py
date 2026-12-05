@@ -12,6 +12,10 @@ class Codeforces(Adapter):
     base_url = "https://codeforces.com"
     interval = 2.1
 
+    def __init__(self, config, http=None):
+        super().__init__(config, http)
+        self.source_offsets = {}
+
     def api(self, method, **params):
         if not self.config.public_only:
             params["apiKey"] = self.config.secret("api_key", "CF_API_KEY")
@@ -35,13 +39,11 @@ class Codeforces(Adapter):
         check = unique_pages()
         while True:
             params = {"from": start, "count": count}
-            if not self.config.public_only:
-                params["includeSources"] = "true"
             batch = self.api("user.status", handle=self.handle, **params)
             if not batch:
                 return
             check(batch)
-            for item in batch:
+            for offset, item in enumerate(batch, start):
                 date = timestamp(item["creationTimeSeconds"])
                 if self.config.since and date < self.config.since:
                     return
@@ -58,13 +60,9 @@ class Codeforces(Adapter):
                                   for member in item.get("author", {}).get("members", [])}
                 if self.handle.casefold() not in member_handles:
                     continue
-                code = None if self.config.public_only else item.get("sourceCode")
-                if not self.config.public_only and not code and item.get("sourceBase64"):
-                    try:
-                        code = base64.b64decode(item["sourceBase64"], validate=True).decode("utf-8")
-                    except (ValueError, TypeError):
-                        pass
                 sid = str(item["id"])
+                if not self.config.public_only:
+                    self.source_offsets[sid] = offset
                 kind = "gym" if contest_id.isdigit() and int(contest_id) >= 100000 else "contest"
                 base = f"{self.base}/{kind}/{urlpart(contest_id)}"
                 yield Submission(
@@ -72,7 +70,7 @@ class Codeforces(Adapter):
                     item["programmingLanguage"], f"{base}/submission/{urlpart(sid)}",
                     f"{base}/problem/{urlpart(index)}",
                     contest_id=contest_id, contest_name=contest.get("name", f"Contest {contest_id}"),
-                    problem_index=index, code=code, runtime=item.get("timeConsumedMillis"),
+                    problem_index=index, runtime=item.get("timeConsumedMillis"),
                     memory=item.get("memoryConsumedBytes"),
                     verdict=verdict,
                     problem_metadata={
@@ -83,6 +81,26 @@ class Codeforces(Adapter):
             if len(batch) < count:
                 return
             start += len(batch)
+
+    def source(self, submission):
+        offset = self.source_offsets.get(submission.submission_id)
+        if offset is None:
+            return None
+        batch = self.api("user.status", handle=self.handle, **{
+            "from": offset, "count": 1, "includeSources": "true",
+        })
+        if not batch or str(batch[0].get("id")) != submission.submission_id:
+            self.warn_once("source-offset", "submission history changed; deferring unmatched sources")
+            return None
+        item = batch[0]
+        if item.get("sourceCode"):
+            return item["sourceCode"]
+        if item.get("sourceBase64"):
+            try:
+                return base64.b64decode(item["sourceBase64"], validate=True).decode("utf-8")
+            except (ValueError, TypeError):
+                pass
+        return None
 
     def statement(self, submission):
         return self.read_statement(submission.problem_url, ".problem-statement", metadata={

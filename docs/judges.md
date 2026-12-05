@@ -28,7 +28,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Judge | Credential keys → default environment variables | History and source |
 | --- | --- | --- |
 | LeetCode | `session` → `LEETCODE_SESSION`; `csrf` → `LEETCODE_CSRF_TOKEN` | Authenticated GraphQL, listing via `submissionList`, code via `submissionDetails`. |
-| Codeforces | `api_key` → `CF_API_KEY`; `api_secret` → `CF_API_SECRET` | Signed `user.status` with `includeSources=true`; reads source from the API response. |
+| Codeforces | `api_key` → `CF_API_KEY`; `api_secret` → `CF_API_SECRET` | Signed `user.status` lists history without source, then requests source for selected submissions with `includeSources=true`. |
 | AtCoder | None | AtCoder Problems index for history, official public submission pages for code. |
 | HackerRank | `cookie` → `HR_COOKIE` | Undocumented authenticated community REST history and per-submission detail. |
 | DMOJ / VNOJ | `cookie` → `DMOJ_COOKIE` / `VNOJ_COOKIE` | DMOJ API v2 with user/verdict filters and authenticated raw code. |
@@ -148,6 +148,7 @@ The `verdicts` filter applies only to completed submissions exposed by the judge
 | Kattis script login rejected; Timus raw source unavailable; SPOJ login did not establish a session | Recheck the Kattis `[user]` token and username, the Timus numeric JUDGE_ID and password, or the SPOJ username and site password. Confirm the same submission has viewable code in the browser. |
 | DMOJ/VNOJ/CodeChef source denied, `HTTP 403`, an edge challenge, or `HTTP 429` | Confirm signed-in browser access first. Refresh an expired session if needed. For a runner challenge or rate limit, retry later; do not bypass it. Some judges or submissions may remain unavailable. |
 | `Would archive 0 submission(s)` or `source unavailable` | Check warnings, account, verdict/mode/language filters, `since`, visibility, and whether state already includes the submission. A green job or an empty result alone does not verify credentials. |
+| HackerRank reports moving or unstable submission history | The feed changed during offset pagination. cp-sync rechecks it once, deduplicates owned submissions, and retries any unseen records on a later run. |
 | Preview works but push fails | Keep `permissions: contents: write` and a real branch checkout. Check branch protection and repository policy; try an authorized dedicated archive branch. |
 
 ## Other judges assessed

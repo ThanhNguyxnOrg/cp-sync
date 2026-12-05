@@ -11,7 +11,7 @@ JUDGES = (
     "leetcode", "codeforces", "atcoder", "hackerrank", "dmoj", "vnoj", "cses",
     "aizu", "library-checker", "yukicoder", "kattis", "timus", "spoj", "codechef",
 )
-MODES = ("best", "latest", "all-accepted", "latest-per-language")
+MODES = ("best", "best-per-language", "latest", "all-accepted", "latest-per-language")
 DEFAULT_MESSAGE = "[{judge}] {problem_name} ({submission_id})"
 ACTION_CREDENTIALS = {
     "leetcode": {"session": "session", "csrf": "csrf-token"},
@@ -42,7 +42,7 @@ class JudgeConfig:
     enabled: bool = True
     handle: str = ""
     handle_env: str = ""
-    mode: str = "all-accepted"
+    mode: str = "best"
     languages: list[str] = field(default_factory=list)
     since: object = None
     max_submissions: int = 0
@@ -87,6 +87,7 @@ class Config:
     state_file: str = ".cp-sync/state.json"
     stats_readme: str = ""
     dry_run: bool = False
+    fail_on_judge_error: bool = False
 
 
 def action_env(name):
@@ -154,8 +155,7 @@ def load(path: Path | None, *, action_inputs=False):
     judges = []
     for name, options in judge_map.items():
         keys(options, JudgeConfig.__dataclass_fields__.keys() - {"name"}, name)
-        baseline = {"mode": "latest-per-language"} if name == "leetcode" else {}
-        judge = JudgeConfig(name, **(baseline | defaults | options))
+        judge = JudgeConfig(name, **(defaults | options))
         for field_name in ("enabled", "write_statement", "solution_header", "public_only"):
             if type(getattr(judge, field_name)) is not bool:
                 raise SyncError(f"{name}.{field_name} must be a boolean")
@@ -210,8 +210,9 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError("set at least one judge handle input or configure an enabled judge in YAML")
         raise SyncError("configure at least one enabled judge")
     config = Config(judges, **raw)
-    if type(config.dry_run) is not bool:
-        raise SyncError("dry_run must be a boolean")
+    for key in ("dry_run", "fail_on_judge_error"):
+        if type(getattr(config, key)) is not bool:
+            raise SyncError(f"{key} must be a boolean")
     if any(not isinstance(getattr(config, key), str) for key in (
         "author_name", "author_email", "committer_name", "committer_email", "state_file",
         "stats_readme",

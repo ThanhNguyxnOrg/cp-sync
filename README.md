@@ -89,7 +89,7 @@ The [all-judges template](examples/sync-all-judges.yml) also maps these options 
 
 | Repository variable | Action input | Default and example |
 | --- | --- | --- |
-| `CP_SYNC_MODE` | `mode` | LeetCode: `latest-per-language`; other judges: `all-accepted`. Set `all-accepted` with `CP_SYNC_VERDICTS=all` to keep all available attempts for every judge. |
+| `CP_SYNC_MODE` | `mode` | `best`: one optimal Accepted solution per problem. Set `best-per-language` for one per language, or `all-accepted` for every Accepted submission. Combine `all-accepted` with `CP_SYNC_VERDICTS=all` to keep all completed attempts with accessible source. |
 | `CP_SYNC_PATH_TEMPLATE` | `path-template` | The layouts below; e.g. `archive/{judge}/{problem_id}/{file}`. |
 | `CP_SYNC_VERDICTS` | `verdicts` | `accepted`; use `all` for all available completed attempts or e.g. `accepted,wrong_answer`. |
 | `CP_SYNC_STATEMENTS` | `statements` | `true`; use `false` to skip problem READMEs. |
@@ -140,6 +140,7 @@ Top-level settings:
 | `state_file` | `.cp-sync/state.json` | Versioned resume state. Commit and retain this file. |
 | `stats_readme` | Disabled | Set e.g. `README.md` to create/update only the section delimited by `cp-sync:stats` comments. Counts managed solution slots; excludes adopted legacy files and does not claim to count problems on the judge. |
 | `dry_run` | `false` | Always preview even if the CLI/action doesn't request a preview. |
+| `fail_on_judge_error` | `false` | Report judge setup, history, or source errors as a nonzero exit after processing other judges and pushing their successful commits. By default these errors warn and defer the affected judge. Git, configuration, and archive conflicts still fail the run. |
 
 Settings on each judge:
 
@@ -147,7 +148,7 @@ Settings on each judge:
 | --- | --- | --- |
 | `enabled` | `true` | Set to `false` to skip the judge without requiring credentials. Omitted judges are disabled. |
 | `handle`, `handle_env` | One required | Literal judge username, or name of an environment variable containing it. CSES also accepts a numeric user ID (quote numeric YAML values). |
-| `mode` | `latest-per-language` for LeetCode, `all-accepted` otherwise | Choose a mode from the table below. |
+| `mode` | `best` for every judge | Choose a mode from the table below. |
 | `verdicts` | `accepted` | `all`, a comma-separated list, or a YAML list of verdicts, for example `[accepted, wrong_answer]`. Unjudged/pending submissions are left for later. |
 | `languages` | All | Case-insensitive list of normalized language names (`cpp`, `python`), file extensions without the dot, or exact upstream language labels. |
 | `since` | Entire available history | Inclusive ISO date/time or Unix timestamp. A date alone means midnight UTC. |
@@ -167,12 +168,13 @@ Settings on each judge:
 
 | Mode | What is kept |
 | --- | --- |
+| `best` (default) | One Accepted solution per problem. Lower runtime wins, then lower memory, then the earliest submission. Missing metrics rank below known ones. |
+| `best-per-language` | One Accepted solution per problem and normalized language, with the same ranking as `best`. |
 | `all-accepted` | Every matching submission, with its own ID-named source file and commit. With `verdicts: all`, this keeps all completed attempts whose source is accessible. |
 | `latest` | The newest matching submission per problem and verdict. |
 | `latest-per-language` | The newest matching submission per problem, verdict and normalized language. |
-| `best` | One Accepted submission per problem, ranked by lower runtime, then lower memory. Missing metrics rank below known metrics; ties and submissions without metrics use the newest original timestamp, then ID. Non-Accepted verdicts are never eligible. |
 
-Modes keep separate state. If switching modes would reuse a managed filename (for example, both `best` and `latest` can write `solution.cpp`), choose a different `path_template` such as `platforms/{judge}/{mode}/{problem_id}/{file}` for the new mode. Changing modes does not delete or migrate earlier archives. Include a distinct problem directory to keep each statement separate; switching on statements does not by itself revisit already archived submissions.
+Modes keep separate state. To keep an archive created with an earlier release's defaults, explicitly set `latest-per-language` for LeetCode or `all-accepted` for the other judges before upgrading. If switching modes would reuse a managed filename (for example, both `best` and `latest` can write `solution.cpp`), choose a different `path_template` such as `platforms/{judge}/{mode}/{problem_id}/{file}` for the new mode. Changing modes does not delete or migrate earlier archives. Include a distinct problem directory to keep each statement separate; switching on statements does not by itself revisit already archived submissions.
 
 The latest/best modes replace the *managed* previous file when a better match becomes available; Git retains the old version. An inaccessible or missing winning source is not marked archived, and a later run retries it instead of committing a placeholder. Mode or path changes are archive migrations: use a separate destination or explicitly migrate the tracked state, rather than expecting old managed files to be deleted.
 
@@ -182,14 +184,20 @@ The latest/best modes replace the *managed* previous file when a better match be
 platforms/leetcode/0001-two-sum/<file>
 platforms/codeforces/contests/1234-codeforces-round/A-problem-title/<file>
 platforms/hackerrank/master/30-arrays/<file>
-platforms/{judge}/{problem_id}/<file>       # Other judges
+platforms/{judge}/<problem-id>-<title-slug>/<file>  # Other judges
 ```
 
-`{file}` is `<submission-id>.<ext>` in all-accepted, `solution-<lang>.<ext>` in latest-per-language, and `solution.<ext>` in best/latest. LeetCode uses `solution.<ext>` in latest-per-language to match the reference archive. Use `{file}` unless you need another naming convention. Include `{submission_id}` or `{file}` in all-accepted mode to keep paths distinct. `{ext}` has no leading dot. Non-Accepted files get an automatic verdict suffix, e.g. `123-wrong_answer.cpp`, even with custom templates, so they never replace accepted solutions.
+`{file}` is `<submission-id>.<ext>` in all-accepted, `solution-<lang>.<ext>` in per-language modes, and `solution.<ext>` in best/latest. LeetCode uses `solution.<ext>` in latest-per-language to match the reference archive. New default problem folders for other judges use the ID and title slug without repeating a title that already matches the ID; existing ID-only folders are reused. Explicit templates and the three reference layouts above are unchanged. A problem README includes its title, original link, and available limits, difficulty, and tags. An optional solution header adds title, links, submission ID, verdict, language, metrics, and UTC date using the source language's comment syntax.
+
+Use `{file}` unless you need another naming convention. Include `{submission_id}` or `{file}` in all-accepted mode to keep paths distinct. `{ext}` has no leading dot. Non-Accepted files get an automatic verdict suffix, e.g. `123-wrong_answer.cpp`, even with custom templates, so they never replace accepted solutions.
 
 Both templates accept `judge`, `handle`, `mode`, `contest_id`, `contest_slug`, `contest_folder`, `problem_id`, `problem_index`, `problem_slug`, `problem_name`, `problem_folder`, `submission_id`, `verdict`, `language`, `lang`, `ext`, `file`, `url`, `problem_url`, `date`, `timestamp`, `score`, `runtime`, and `memory`. Use slugs/IDs rather than display labels and URLs in file paths. Exact score/runtime/memory units, where available, are judge-specific.
 
 Sync state is checked before downloading selected source, and statements are cached per problem during each run. Public history may still be rescanned so older backfills, broadened verdict filters and previously unavailable source can be discovered. If a judge denies a statement, source can still be archived.
+
+Keep `.cp-sync/state.json` tracked when deleting an archived solution. The same submission will not be downloaded or committed again for the same judge, handle, and mode; a newer eligible submission can still replace it in a latest or best mode. To re-sync a deleted cp-sync solution, remove its matching entry from the state file and commit that change before running sync again. Legacy LeetCode paths also remain recorded in the checkpoint commit, even if their files are later deleted.
+
+If the entire tracked state file is accidentally deleted in a commit, cp-sync restores it from the latest version available in the current branch history without reimporting solutions recorded there. If there are no new submissions, it only commits the restored state. Use a full checkout (`fetch-depth: 0`) for recovery. To deliberately start fresh, commit an empty state (`{"version":1,"archives":{}}`) or use a new state path and archive destination instead of deleting the state file.
 
 The engine orders one run's commits by submission time across judges. Existing submission IDs in the standard Codeforces and HackerRank layouts are recognized without creating duplicate commits. A non-fast-forward push retries once on top of upstream changes without forcing; overlapping archive edits may conflict, in which case rerun from a fresh checkout.
 
@@ -197,7 +205,7 @@ The engine orders one run's commits by submission time across judges. Existing s
 
 For [the reference archive](https://github.com/RealThanhNguyxn/competitive-programming), use [its config](examples/competitive-programming.cp-sync.yml) and [its workflow](examples/competitive-programming.sync.yml). Copy them to `cp-sync.yml` and `.github/workflows/cp-sync.yml`, keep existing secrets and variables, and add the LeetCode account username as the `LEETCODE_HANDLE` variable. Disable the three previous sync workflows before enabling writes. Keep validation if you still maintain those scripts.
 
-This migration keeps the existing layout. Codeforces and HackerRank skip already-tracked numeric submission IDs across their platform directories. LeetCode has no submission IDs in legacy paths, so the migration checks tracked solution paths against the latest original timestamp found in the legacy `[LeetCode Archive Sync]` commit history (`fetch-depth: 0` required). It preserves older tracked solutions and continues keeping the newest solution per language, not historical versions already overwritten by the old tool. It writes new commits under a different prefix, so the legacy checkpoint does not move. Existing platform READMEs and old metadata are untouched.
+This migration keeps the existing layout. Codeforces and HackerRank skip already-tracked numeric submission IDs across their platform directories; when migrating, keep any seeded state entries so those IDs remain known after file deletion. LeetCode has no submission IDs in legacy paths, so the migration checks solution paths and the timestamp in the latest legacy `[LeetCode Archive Sync]` commit (`fetch-depth: 0` required). The checkpoint tree also covers paths deleted since that commit. It preserves older tracked solutions and continues keeping the newest solution per language, not historical versions already overwritten by the old tool. It writes new commits under a different prefix, so the legacy checkpoint does not move. Existing platform READMEs and old metadata are untouched.
 
 ## Development
 
