@@ -235,6 +235,20 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((solution.parent / "solution-1.cpp").read_text(), "// code 1\n")
         self.assertEqual((solution.parent / "solution-7.py").read_text(), "// code 7\n")
 
+    def test_best_promotes_accepted_program_and_preserves_previous_text_answer(self):
+        settings = Config([JudgeConfig("hackerrank", handle="alice", mode="best")])
+        text = record("hackerrank", 1, 1700000000, contest_id="master", language="Text", code="0 1", runtime=1)
+        wrong = record("hackerrank", 2, 1700000001, contest_id="master", verdict="wrong_answer", runtime=2)
+        program = record("hackerrank", 3, 1700000002, contest_id="master", runtime=50)
+        self.assertEqual(self.execute(settings, {"hackerrank": [text, wrong]}), 1)
+        folder = self.work / "platforms/hackerrank/master/problem"
+        self.assertEqual((folder / "solution.txt").read_text(), "0 1\n")
+        self.assertEqual(self.execute(settings, {"hackerrank": [text, wrong, program]}), 1)
+        self.assertFalse((folder / "solution.txt").exists())
+        self.assertEqual((folder / "solution-1.txt").read_text(), "0 1\n")
+        self.assertEqual((folder / "solution.cpp").read_text(), "// code 3\n")
+        self.assertEqual(self.execute(settings, {"hackerrank": [text, wrong, program]}), 0)
+
     def test_latest_keeps_attempts_apart_and_writes_header_after_shebang(self):
         config = Config([JudgeConfig("aizu", handle="alice", mode="latest", verdicts=("all",),
                                     solution_header=True, write_statement=False,
@@ -390,8 +404,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
         self.assertFalse((self.work / old / "solution.txt").exists())
         migrate_archive(self.git, settings, adapters=migration)
-        self.assertEqual((self.work / old / "solution.txt").read_text(), "// code 1\n")
-        self.assertEqual((self.work / old / "solution-2.cpp").read_text(), "// code 2\n")
+        self.assertEqual((self.work / old / "solution-1.txt").read_text(), "// code 1\n")
+        self.assertEqual((self.work / old / "solution.cpp").read_text(), "// code 2\n")
         self.assertNotIn("Legacy content", dirty.read_text())
         missing = self.work / "platforms/hackerrank/master/other/README.md"
         self.assertFalse(missing.exists())
