@@ -46,6 +46,7 @@ class JudgeConfig:
     languages: list[str] = field(default_factory=list)
     since: object = None
     max_submissions: int = 0
+    detail_budget_seconds: int = 1800
     path_template: str = ""
     commit_message: str = DEFAULT_MESSAGE
     write_statement: bool = True
@@ -200,6 +201,10 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError(f"{name}.verdicts: use all by itself")
         if type(judge.max_submissions) is not int or judge.max_submissions < 0:
             raise SyncError(f"{name}.max_submissions must be a nonnegative integer")
+        if "detail_budget_seconds" in options and name != "hackerrank":
+            raise SyncError("detail_budget_seconds is supported only for HackerRank")
+        if type(judge.detail_budget_seconds) is not int or judge.detail_budget_seconds <= 0:
+            raise SyncError(f"{name}.detail_budget_seconds must be a positive integer")
         for field_name in ("languages", "contests"):
             values = getattr(judge, field_name)
             if not isinstance(values, list) or not all(isinstance(item, str) for item in values):

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cp_sync.config import JudgeConfig
-from cp_sync.http import HTTP, HTTPError
+from cp_sync.http import HTTP, HTTPError, RequestBudgetExceeded
 from cp_sync.judges import ADAPTERS
 from cp_sync.judges.atcoder import INDEX
 from cp_sync.model import SyncError, language, timestamp
@@ -576,40 +576,77 @@ class AdaptersTest(unittest.TestCase):
         self.assertIn("23 (verdict mismatch); will retry next run", log.getvalue())
         self.assertFalse(adapter.http.responses)
 
-    def test_hackerrank_skips_limited_details_then_pauses_without_discarding_cached_source(self):
+    def test_hackerrank_continues_after_two_limits_and_preserves_source_when_budget_runs_out(self):
         base = "https://www.hackerrank.com/rest/contests/master"
         item = {"id": 22, "hacker_id": 7, "status": "Accepted", "challenge_slug": "strings",
                 "created_at_epoch": 1700000000, "language": "cpp"}
         limited = HTTPError("www.hackerrank.com", 429, retry_after=7)
 
-        def detail(sid):
+        def detail(sid, interval):
             def request(url, kwargs):
                 self.assertEqual(url, base + f"/challenges/strings/submissions/{sid}")
-                self.assertEqual(kwargs["min_interval"], 2.0)
+                self.assertEqual(kwargs["min_interval"], interval)
+                self.assertEqual(kwargs["deadline"], 200)
             return request
 
         adapter = self.adapter("hackerrank", [
             (base + "/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
             (base + "/submissions", {"models": [
-                {**item, "id": sid} for sid in range(22, 27)
-            ] + [{**item, "id": 27, "language": None}], "total": 6}),
-            (detail(27), {"model": {"language": "cpp", "code": "cached"}}),
-            (detail(22), limited),
-            (detail(23), {"model": {"code": "recovered"}}),
-            (detail(24), limited),
-            (detail(25), limited),
-        ])
-        with redirect_stdout(io.StringIO()) as log, patch("cp_sync.judges.hackerrank.monotonic", return_value=100), \
-                patch("cp_sync.judges.hackerrank.sleep") as sleep:
+                {**item, "id": sid} for sid in (22, 23, 24, 25, 26, 28, 29)
+            ] + [{**item, "id": 27, "language": None}], "total": 8}),
+            (detail(27, 4.0), {"model": {"language": "cpp", "code": "cached"}}),
+            (detail(22, 4.0), limited),
+            (detail(23, 6.0), {"model": {"code": "recovered"}}),
+            (detail(24, 6.0), limited),
+            (detail(25, 9.0), limited),
+            (detail(26, 13.5), {"model": {"code": " ", "source_code": "after two limits"}}),
+            (detail(28, 13.5), HTTPError("www.hackerrank.com", 429, retry_after=101)),
+        ], detail_budget_seconds=100)
+        now = 100
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        with (redirect_stdout(io.StringIO()) as log,
+              patch("cp_sync.judges.hackerrank.monotonic", side_effect=lambda: now),
+              patch("cp_sync.judges.hackerrank.uniform", return_value=0),
+              patch("cp_sync.judges.hackerrank.sleep", side_effect=advance) as sleep):
             records = list(adapter.list_submissions())
             submissions = [adapter.details(record) for record in records]
         self.assertEqual([(item.submission_id, item.code) for item in submissions], [
-            ("22", None), ("23", "recovered"), ("24", None), ("25", None), ("26", None), ("27", "cached"),
+            ("22", None), ("23", "recovered"), ("24", None), ("25", None), ("26", "after two limits"),
+            ("28", None), ("29", None), ("27", "cached"),
         ])
-        self.assertEqual([call.args for call in sleep.call_args_list], [(7,), (7,)])
+        self.assertEqual([call.args for call in sleep.call_args_list], [(15,), (15,), (30,)])
         self.assertIn("submission 22 detail unavailable (HTTP 429); will retry next run", log.getvalue())
         self.assertIn("pausing remaining detail requests", log.getvalue())
+        self.assertFalse(adapter.detail_outcomes)
         self.assertFalse(adapter.http.responses)
+
+    def test_http_honors_a_long_retry_after_only_within_a_detail_deadline(self):
+        limited = SimpleNamespace(status_code=429, headers={"Retry-After": "180"})
+        ok = SimpleNamespace(status_code=200, headers={})
+        for budget in (120, 240):
+            now = 100
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            http = HTTP(interval=0)
+            with (patch("cp_sync.http.time.monotonic", side_effect=lambda: now),
+                  patch("cp_sync.http.time.sleep", side_effect=advance),
+                  patch.object(http.session, "request", side_effect=[limited, ok]) as request):
+                if budget == 120:
+                    with self.assertRaises(RequestBudgetExceeded):
+                        http.request("GET", "https://example.test/", deadline=now + budget)
+                    self.assertEqual(request.call_count, 1)
+                    self.assertEqual(now, 100)
+                else:
+                    self.assertIs(http.request("GET", "https://example.test/", deadline=now + budget), ok)
+                    self.assertEqual(request.call_count, 2)
+                    self.assertEqual(now, 280)
 
     def test_hackerrank_reports_scope_and_unavailable_source_reasons_without_exposing_details(self):
         base = "https://www.hackerrank.com/rest/contests/master/challenges/strings/submissions/"
@@ -629,6 +666,10 @@ class AdaptersTest(unittest.TestCase):
             self.assertIn(reason, log.getvalue())
         for detail in ("unconfigured-contest", "confidential", "do not archive"):
             self.assertNotIn(detail, log.getvalue())
+        self.assertEqual({key: row["reason"] for key, row in adapter.detail_outcomes.items()}, {
+            adapter.outcome_key("master", "3"): "custom assessment",
+            adapter.outcome_key("master", "5"): "missing source",
+        })
 
     def test_hackerrank_bounds_both_scans_of_growing_history(self):
         base = "/rest/contests/master/submissions"
