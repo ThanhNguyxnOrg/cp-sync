@@ -5,6 +5,7 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -287,7 +288,8 @@ class AdaptersTest(unittest.TestCase):
         url = f"{base}/contest/2193/problem/G"
         adapter = self.adapter("codeforces", [
             (url, HTTPError("codeforces.com", 403, "Cloudflare challenge")),
-            (f"{base}/problemset/problem/2193/G", "<p>Missing</p>"),
+            (f"{base}/problemset/problem/2193/G",
+             '<div class="problem-statement"><div class="header"><div class="title">Title only</div></div></div>'),
             (f"{base}/contest/2193/problems",
              '<div class="problemindexholder" problemindex="F"><div class="problem-statement">'
              '<p>Other problem</p></div></div><div class="problemindexholder" problemindex="G">'
@@ -299,6 +301,18 @@ class AdaptersTest(unittest.TestCase):
         self.assertNotIn("Other problem", statement.body)
         self.assertEqual(statement.metadata, {"Time limit": "2 seconds"})
         self.assertFalse(adapter.statements_paused)
+
+    def test_codeforces_renders_the_complete_saved_1154a_statement(self):
+        url = "https://codeforces.com/contest/1154/problem/A"
+        source = Path(__file__).with_name("fixtures").joinpath("codeforces-1154A.html").read_text(encoding="utf-8")
+        adapter = self.adapter("codeforces", [(url, source)], public_only=True)
+        statement = adapter.statement(SimpleNamespace(problem_url=url))
+        self.assertEqual(statement.metadata, {"Time limit": "1 second", "Memory limit": "256 megabytes"})
+        for part in ("Polycarp has guessed three positive integers $a$, $b$ and $c$.",
+                     "## Input\n", "## Output\n", "## Examples\n", "### Input\n\n```\n3 6 5 4\n```",
+                     "### Output\n\n```\n1 100 100\n```"):
+            self.assertIn(part, statement.body)
+        self.assertNotRegex(statement.body, r"Restoring Three Numbers|time limit per test|\$\$\$")
 
     def leetcode(self, signed_in="alice"):
         graphql = "https://leetcode.com/graphql/"
