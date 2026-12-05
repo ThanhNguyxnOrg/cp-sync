@@ -11,7 +11,7 @@ JUDGE_LABELS = {
 METRIC_UNITS = {
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
-    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"),
+    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"), "kattis": ("s", ""),
 }
 
 COMMENT_PREFIXES = {
@@ -19,7 +19,7 @@ COMMENT_PREFIXES = {
     **dict.fromkeys(("py", "rb", "pl", "sh", "ex", "nim", "cr"), "#"),
     **dict.fromkeys(("hs", "lua", "sql"), "--"),
     **dict.fromkeys(("lisp", "rkt"), ";"),
-    "erl": "%",
+    "erl": "%", "prolog": "%",
 }
 
 
@@ -72,7 +72,8 @@ def render_statement(item, statement):
 
 def solution_text(item, with_header):
     code = item.code.rstrip("\n") + "\n"
-    prefix = COMMENT_PREFIXES.get(language(item.language)[1])
+    name, ext = language(item.language)
+    prefix = COMMENT_PREFIXES.get(name, COMMENT_PREFIXES.get(ext))
     if not with_header or not prefix:
         return code
 

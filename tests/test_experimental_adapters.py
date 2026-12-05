@@ -78,6 +78,54 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertIsNone(adapter.source(second))
         self.assertFalse(adapter.http.responses)
 
+    def test_kattis_contest_problem_and_statement_format(self):
+        base = "https://open.kattis.com"
+        problem = base + "/problems/helloworld"
+        row = """<tr data-submission-id="98"><td></td>
+        <td><time datetime="2025-05-04T20:00:00+02:00"></time></td><td></td>
+        <td><a href="/contests/summer">Summer</a>
+        <a href="/contests/summer/problems/helloworld">Hello World!</a></td>
+        <td class="accepted">Accepted</td><td>0.01 s</td><td>Zig</td></tr>"""
+        statement = r"""
+        <nav>Account menu</nav>
+        <div class="problembody">
+          <p>Print \(n_1\) lines.</p>
+          <p><span class="tex2jax_process">$n_1$</span> is positive.</p>
+          <span class="tex2jax_process">\[n_1 > 0\]</span>
+          <div class="illustration"><img src="/assets/diagram.png" alt="Diagram"></div>
+          <table class="sample"><tr><th>Sample Input 1</th><th>Sample Output 1</th></tr>
+          <tr><td><pre>1
+  2</pre></td><td><pre>Hello World!</pre></td></tr></table>
+        </div>"""
+        adapter = self.adapter("kattis", [
+            (base + "/login", response("Success")),
+            (base + "/users/alice", '<div id="submissions-tab">' + table(attrs='class="unrelated"')
+             + table(row, 'class="table2 double-rows"') + "</div>"),
+            (base + "/users/alice", table('<tr><td colspan="9"></td></tr>', 'class="table2 double-rows"')),
+            (problem, statement),
+        ])
+        item, = adapter.list_submissions()
+        self.assertEqual((item.problem_id, item.problem_name, item.problem_url),
+                         ("helloworld", "Hello World!", problem))
+        self.assertEqual(item.fields("best", "alice")["ext"], "zig")
+        body = adapter.statement(item).body
+        self.assertIn("Print $n_1$ lines.", body)
+        self.assertIn("$n_1$ is positive.", body)
+        self.assertIn("$$\nn_1 > 0\n$$", body)
+        self.assertIn(f"![Diagram]({base}/assets/diagram.png)", body)
+        self.assertIn("### Sample Input 1\n\n```\n1\n  2\n```", body)
+        self.assertIn("### Sample Output 1\n\n```\nHello World!\n```", body)
+        self.assertNotIn("Account menu", body)
+
+    def test_kattis_language_extensions_from_cli(self):
+        extensions = {
+            "Algol 68": "a68", "APL": "apl", "Forth": "fth", "Gerbil": "ss", "Modula-2": "mod",
+            "Odin": "odin", "Prolog": "pl", "Simula 67": "sim", "SNOBOL": "sno", "Zig": "zig",
+        }
+        for name, expected in extensions.items():
+            with self.subTest(name=name):
+                self.assertEqual(language(name)[1], expected)
+
     def test_timus_author_filter_cursor_and_authenticated_source_form(self):
         base = "https://acm.timus.ru"
         url = base + "/status.aspx"
