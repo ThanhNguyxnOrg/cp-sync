@@ -71,3 +71,20 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - resolve AtCoder titles missing from the index ([b4590ae](https://github.com/ThanhNguyxnOrg/cp-sync/commit/b4590ae8c1d9a1316516eccebbddfcdbae3b0f07))
 
+## [1.3.0] - 2026-12-05
+
+### Features
+
+- prepare SPOJ sync for authenticated archive runs ([2d8a368](https://github.com/ThanhNguyxnOrg/cp-sync/commit/2d8a36869509a43a83a9506492ce15b103891e15))
+- prepare Kattis archives for daily sync ([095d500](https://github.com/ThanhNguyxnOrg/cp-sync/commit/095d500c11f190b051b8e3f8b2bc1e95b6f392b6))
+- prepare the archive adapter for live sync ([ecdb425](https://github.com/ThanhNguyxnOrg/cp-sync/commit/ecdb425e7e6c6ebac2d0acbc21a5f39d159e87fb))
+- prepare accepted submission archives for live sync ([021f78c](https://github.com/ThanhNguyxnOrg/cp-sync/commit/021f78c5d14ef5dc700f62960bcd5cb29521503b))
+
+### Bug Fixes and Performance
+
+- reuse merged language extension mappings ([536e940](https://github.com/ThanhNguyxnOrg/cp-sync/commit/536e940c5fd39e8ffa138a2aa0efe28d350047a3))
+
+### Other changes
+
+- chore: avoid overlapping the SPOJ adapter patch ([50a4561](https://github.com/ThanhNguyxnOrg/cp-sync/commit/50a45615c1265bc97965da039181ce2cb4a36ae1))
+
