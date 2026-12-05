@@ -341,6 +341,42 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("rev-parse", "HEAD").split()[0],
                          self.git.run("ls-remote", "origin", "refs/heads/main").split()[0])
 
+    def test_cli_isolates_judge_failures_and_pushes_even_in_strict_mode(self):
+        class BrokenHistory(FixtureAdapter):
+            def list_submissions(self):
+                yield record("hackerrank", 3, 1700000000)
+                raise SyncError("submission history unavailable")
+
+        class BrokenSource(FixtureAdapter):
+            def source(self, item):
+                raise SyncError("source unavailable")
+
+        config_file = self.root / "settings.yml"
+        judges = "judges: {hackerrank: {handle: alice}, codeforces: {handle: alice}, aizu: {handle: alice}}"
+        remote = self.root / "origin.git"
+        self.git.run("init", "--bare", "-b", "main", str(remote))
+        self.git.run("remote", "add", "origin", str(remote))
+        self.git.run("push", "origin", "main")
+        args = ["--config", str(config_file), "--workspace", str(self.work), "--push"]
+        adapters = {
+            "hackerrank": lambda _: BrokenHistory([]),
+            "codeforces": lambda _: BrokenSource([record("codeforces", 2, 1700000000)]),
+            "aizu": lambda _: FixtureAdapter([record("aizu", 1, 1700000001)]),
+        }
+        with (patch.dict("cp_sync.engine.ADAPTERS", adapters),
+              redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as errors):
+            config_file.write_text(judges)
+            self.assertEqual(main(args + ["--dry-run"]), 0)
+            config_file.write_text(judges + "\nfail_on_judge_error: true")
+            self.assertEqual(main(args), 1)
+        self.assertIn("hackerrank: history failed (submission history unavailable)", output.getvalue())
+        self.assertIn("codeforces: source failed (source unavailable)", output.getvalue())
+        self.assertIn("judge synchronization failed: codeforces, hackerrank", errors.getvalue())
+        self.assertEqual(self.git.run("ls-files").splitlines(),
+                         [".cp-sync/state.json", "platforms/aizu/problem/README.md", "platforms/aizu/problem/solution.cpp"])
+        self.assertEqual(self.git.run("rev-parse", "HEAD").split()[0],
+                         self.git.run("ls-remote", "origin", "refs/heads/main").split()[0])
+
     def test_new_problem_folders_use_titles_without_moving_existing_archives(self):
         settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", solution_header=True)])
         existing = self.work / "platforms/aizu/0001/README.md"

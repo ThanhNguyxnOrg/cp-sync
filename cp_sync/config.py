@@ -87,6 +87,7 @@ class Config:
     state_file: str = ".cp-sync/state.json"
     stats_readme: str = ""
     dry_run: bool = False
+    fail_on_judge_error: bool = False
 
 
 def action_env(name):
@@ -209,8 +210,9 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError("set at least one judge handle input or configure an enabled judge in YAML")
         raise SyncError("configure at least one enabled judge")
     config = Config(judges, **raw)
-    if type(config.dry_run) is not bool:
-        raise SyncError("dry_run must be a boolean")
+    for key in ("dry_run", "fail_on_judge_error"):
+        if type(getattr(config, key)) is not bool:
+            raise SyncError(f"{key} must be a boolean")
     if any(not isinstance(getattr(config, key), str) for key in (
         "author_name", "author_email", "committer_name", "committer_email", "state_file",
         "stats_readme",

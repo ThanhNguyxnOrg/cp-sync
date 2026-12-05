@@ -140,6 +140,7 @@ Top-level settings:
 | `state_file` | `.cp-sync/state.json` | Versioned resume state. Commit and retain this file. |
 | `stats_readme` | Disabled | Set e.g. `README.md` to create/update only the section delimited by `cp-sync:stats` comments. Counts managed solution slots; excludes adopted legacy files and does not claim to count problems on the judge. |
 | `dry_run` | `false` | Always preview even if the CLI/action doesn't request a preview. |
+| `fail_on_judge_error` | `false` | Report judge setup, history, or source errors as a nonzero exit after processing other judges and pushing their successful commits. By default these errors warn and defer the affected judge. Git, configuration, and archive conflicts still fail the run. |
 
 Settings on each judge:
 

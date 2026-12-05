@@ -31,6 +31,7 @@ def safe_scope(item, contest):
 
 class HackerRank(Adapter):
     base_url = "https://www.hackerrank.com"
+    page_size = 100
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
@@ -50,32 +51,66 @@ class HackerRank(Adapter):
         )
 
     def pages(self, path, referer="/"):
-        offset, limit = 0, 10
+        delivered = set()
+        moving = yield from self.scan_pages(path, referer, delivered)
+        if moving:
+            self.warn_once("moving-history", "submission history changed; rechecking once and deduplicating IDs")
+            if (yield from self.scan_pages(path, referer, delivered, moving=True)):
+                self.warn_once("still-moving", "submission history is unstable; unseen entries will retry next run")
+
+    def scan_pages(self, path, referer, delivered, moving=False):
+        offset = 0
         seen = set()
+        signatures = set()
         total = None
+        changed = False
         while True:
-            data = self.get(path, referer, params={"offset": offset, "limit": limit})
+            try:
+                data = self.get(path, referer, params={"offset": offset, "limit": self.page_size})
+            except HTTPError as error:
+                if offset or self.page_size == 10 or error.status not in (400, 422):
+                    raise
+                self.page_size = 10
+                self.warn_once("page-size", "large history page rejected; retrying with 10 records")
+                continue
             batch = data.get("models")
             if not isinstance(batch, list):
                 raise SyncError("hackerrank: response did not contain submission models")
             reported = value(data, "total", "total_count", "totalCount")
             if reported is not None:
-                if total is not None and total != int(reported):
-                    raise SyncError("hackerrank: submission count changed during pagination")
-                total = int(reported)
-            signature = tuple(str(value(item, "id", "submission_id", "slug")) for item in batch)
-            if batch and signature in seen:
+                count = int(reported)
+                changed |= total is not None and total != count
+                total = count
+            keys = [
+                (str(value(item, "hacker_id", "hackerId", "user_id")),
+                 str(value(item, "id", "submission_id", "submissionId")))
+                for item in batch
+            ]
+            signature = tuple(keys)
+            if batch and signature in signatures:
+                if changed or moving:
+                    return True
                 raise SyncError("hackerrank: submission feed repeated a page")
-            seen.add(signature)
+            signatures.add(signature)
             offset += len(batch)
-            yield from batch
+            for item, key in zip(batch, keys):
+                if not key[1].isdigit():
+                    yield item
+                    continue
+                changed |= key in seen
+                seen.add(key)
+                if key not in delivered:
+                    delivered.add(key)
+                    yield item
             if total is not None:
                 if offset == total:
-                    return
+                    return changed
                 if offset > total or not batch:
+                    if changed or moving:
+                        return True
                     raise SyncError("hackerrank: submission feed did not match its reported count")
-            elif len(batch) < limit:
-                return
+            elif not batch:
+                return changed
 
     def list_submissions(self):
         account = urlpart(self.handle)

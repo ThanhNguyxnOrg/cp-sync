@@ -9,6 +9,10 @@ class SyncError(Exception):
     pass
 
 
+class JudgeSyncError(SyncError):
+    pass
+
+
 def timestamp(value, *, default_timezone=UTC):
     if isinstance(value, (int, float)) or str(value).isdigit():
         result = datetime.fromtimestamp(float(value), UTC)

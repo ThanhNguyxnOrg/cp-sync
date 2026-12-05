@@ -445,7 +445,7 @@ class AdaptersTest(unittest.TestCase):
         def owned(url, kwargs):
             self.assertEqual(url, base + "/master/submissions")
             self.assertEqual(kwargs["headers"]["Cookie"], "_hrank_session=sample")
-            self.assertEqual(kwargs["params"], {"offset": 0, "limit": 10})
+            self.assertEqual(kwargs["params"], {"offset": 0, "limit": 100})
 
         adapter = self.adapter("hackerrank", [
             (base + "/master/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
@@ -471,6 +471,30 @@ class AdaptersTest(unittest.TestCase):
         with self.assertRaisesRegex(SyncError, "reported count"):
             list(adapter.list_submissions())
 
+    def test_hackerrank_rechecks_moving_history_without_duplicates_or_wrong_owner(self):
+        base = "https://www.hackerrank.com/rest/contests"
+        original = {"id": 22, "hacker_id": 7, "status": "Accepted", "challenge_slug": "strings",
+                    "created_at_epoch": 1700000000, "language": "cpp"}
+        newer = original | {"id": 23}
+        older = original | {"id": 21}
+        foreign = newer | {"hacker_id": 8}
+
+        def page(offset):
+            def request(url, kwargs):
+                self.assertEqual(url, base + "/master/submissions")
+                self.assertEqual(kwargs["params"], {"offset": offset, "limit": 100})
+            return request
+
+        adapter = self.adapter("hackerrank", [
+            (base + "/master/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
+            (page(0), {"models": [foreign, original], "total": 3}),
+            (page(2), {"models": [original, older], "total": 4}),
+            (page(0), {"models": [newer, foreign], "total": 4}),
+            (page(2), {"models": [original, older], "total": 4}),
+        ])
+        self.assertEqual([item.submission_id for item in adapter.list_submissions()], ["22", "21", "23"])
+        self.assertFalse(adapter.http.responses)
+
     def test_hackerrank_skips_archived_ids_before_missing_metadata_fallback(self):
         base = "https://www.hackerrank.com/rest/contests"
         adapter = self.adapter("hackerrank", [
@@ -481,6 +505,20 @@ class AdaptersTest(unittest.TestCase):
         ])
         adapter.skip_submission_ids = {"22"}
         self.assertEqual(list(adapter.list_submissions()), [])
+        self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_falls_back_when_large_history_pages_are_rejected(self):
+        path = "https://www.hackerrank.com/rest/contests/master/submissions"
+
+        def small_page(url, kwargs):
+            self.assertEqual(url, path)
+            self.assertEqual(kwargs["params"], {"offset": 0, "limit": 10})
+
+        adapter = self.adapter("hackerrank", [
+            (path, HTTPError("www.hackerrank.com", 400)),
+            (small_page, {"models": [{"id": 1}], "total": 1}),
+        ])
+        self.assertEqual(list(adapter.pages("/rest/contests/master/submissions")), [{"id": 1}])
         self.assertFalse(adapter.http.responses)
 
     def test_cses_reads_original_date_from_the_authenticated_result(self):

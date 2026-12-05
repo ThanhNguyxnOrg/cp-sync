@@ -7,7 +7,7 @@ from pathlib import Path
 from string import Formatter
 
 from .judges import ADAPTERS
-from .model import SyncError, language, number, timestamp
+from .model import JudgeSyncError, SyncError, language, number, timestamp
 from .presentation import render_statement, solution_text
 
 LEETCODE_TEMPLATE = "platforms/leetcode/{problem_index}-{problem_slug}/{file}"
@@ -16,6 +16,7 @@ HACKERRANK_TEMPLATE = "platforms/hackerrank/{contest_id}/{problem_id}/{file}"
 DEFAULT_TEMPLATE = "platforms/{judge}/{problem_folder}/{file}"
 STATS_START = "<!-- cp-sync:stats:start -->"
 STATS_END = "<!-- cp-sync:stats:end -->"
+JUDGE_ERRORS = (SyncError, KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError)
 
 
 def render(template, fields):
@@ -201,6 +202,12 @@ def legacy_checkpoint(git, prefix):
     return None, set()
 
 
+def warn_judge_failure(failures, judge, phase, error):
+    reason = str(error) if isinstance(error, SyncError) else "unexpected response from judge"
+    print(f"WARNING: {judge.name}: {phase} failed ({reason}); deferring this judge")
+    failures.add(judge.name)
+
+
 def run(git, config, *, dry_run=False, adapters=None):
     dry_run = dry_run or config.dry_run
     if not dry_run and any(judge.public_only for judge in config.judges):
@@ -217,19 +224,29 @@ def run(git, config, *, dry_run=False, adapters=None):
     existing_folders = {Path(path).parent.as_posix() for path in tracked | managed_paths}
     problem_folders = {}
     pending = []
+    failures = set()
     for judge in config.judges:
-        adapter = (adapters or ADAPTERS)[judge.name](judge)
+        cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
+        try:
+            adapter = (adapters or ADAPTERS)[judge.name](judge)
+        except JUDGE_ERRORS as error:
+            warn_judge_failure(failures, judge, "setup", error)
+            continue
         archive_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), judge.mode])
         entries = state["archives"].setdefault(archive_key, {})
         for row in entries.values():
             parent = Path(row["path"]).parent
             if row.get("problem_id") and parent.parts[:2] == ("platforms", judge.name) and len(parent.parts) == 3:
                 problem_folders[archive_key, row["problem_id"]] = parent.name
-        cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
         existing_ids = previous_ids(tracked, judge)
         if judge.mode == "all-accepted" and hasattr(adapter, "skip_submission_ids"):
             adapter.skip_submission_ids = existing_ids | entries.keys()
-        candidates = select(adapter.list_submissions(), judge, entries, existing_ids)
+        try:
+            records = list(adapter.list_submissions())
+        except JUDGE_ERRORS as error:
+            warn_judge_failure(failures, judge, "history", error)
+            continue
+        candidates = select(records, judge, entries, existing_ids)
         for slot, item in candidates:
             pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key))
     pending.sort(key=lambda event: rank(event[0], "latest"))
@@ -237,6 +254,8 @@ def run(git, config, *, dry_run=False, adapters=None):
     statements = {}
     writes = 0
     for item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key in pending:
+        if judge.name in failures:
+            continue
         if judge.max_submissions and counts[judge.name] >= judge.max_submissions:
             continue
         if judge.public_only:
@@ -248,15 +267,23 @@ def run(git, config, *, dry_run=False, adapters=None):
         legacy = cutoff and old is None and item.verdict == "accepted"
         if legacy and item.submitted_at <= cutoff:
             if not item.problem_index and hasattr(adapter, "problem_index"):
-                item = replace(item, problem_index=adapter.problem_index(item))
+                try:
+                    item = replace(item, problem_index=adapter.problem_index(item))
+                except JUDGE_ERRORS as error:
+                    warn_judge_failure(failures, judge, "problem lookup", error)
+                    continue
             if item.problem_index:
                 path = solution_path(file_fields(item, judge), judge)
                 if path in legacy_paths or path in tracked:
                     continue
-        if hasattr(adapter, "details"):
-            item = adapter.details(item)
-        else:
-            item = replace(item, code=adapter.source(item))
+        try:
+            if hasattr(adapter, "details"):
+                item = adapter.details(item)
+            else:
+                item = replace(item, code=adapter.source(item))
+        except JUDGE_ERRORS as error:
+            warn_judge_failure(failures, judge, "source", error)
+            continue
         fields = file_fields(item, judge)
         default_folder = not judge.path_template and judge.name not in ("leetcode", "codeforces", "hackerrank")
         problem_id, title = fields["problem_id"], fields["problem_slug"]
@@ -342,4 +369,6 @@ def run(git, config, *, dry_run=False, adapters=None):
             git.commit("Restore cp-sync archive checkpoint", [config.state_file], datetime.now(UTC), config)
             print(f"Restored archive checkpoint {config.state_file} from Git history")
     print(f"{'Would archive' if dry_run else 'Archived'} {sum(counts.values())} submission(s)")
+    if failures and config.fail_on_judge_error:
+        raise JudgeSyncError(f"judge synchronization failed: {', '.join(sorted(failures))}")
     return writes
