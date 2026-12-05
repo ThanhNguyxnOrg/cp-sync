@@ -4,7 +4,7 @@ Use your **own account** and a session you already have. Copy values in the brow
 
 ## Repository variables and secrets
 
-With the [copy-paste workflow](../examples/sync.yml), add a repository **variable** for each handle and repository **secrets** only for judges you enable. Leave unused names unset; no separate YAML file is required.
+With the [minimal workflow](../examples/sync.yml), add the [action inputs](../README.md#judge-input-reference) for each judge you use. You can also copy the [all-judges template](../examples/sync-all-judges.yml) with those inputs already listed. Add a repository **variable** for each handle and repository **secrets** only for judges you enable. Leave unused names unset; no separate YAML file is required.
 
 | Judge (YAML key) | Repository variable and where to find its value | Repository secrets and where to get them |
 | --- | --- | --- |

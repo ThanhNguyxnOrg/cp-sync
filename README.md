@@ -6,34 +6,22 @@
 
 Archive your competitive programming submissions on GitHub without leaving a browser extension or computer running. By default only Accepted submissions are eligible. Each archived submission gets its own commit with **both Git timestamps set to the original submission time**. A submission discovered later is appended to the branch with its original date; existing Git history is not rewritten. See [judge setup and coverage](docs/judges.md) before enabling an adapter.
 
-## Quick start on GitHub
+## Usage
 
-1. Copy the workflow below to `.github/workflows/cp-sync.yml` in your archive repository. **No `cp-sync.yml` config file is needed.** The example uses the `v1` release ref; it requires that release to exist. You can pin a published immutable tag or commit SHA instead.
-2. In **Settings → Secrets and variables → Actions**, create the [repository variables and secrets](docs/judges.md#repository-variables-and-secrets) for the judges you use. A non-empty handle variable enables its judge. Leave everything else unset.
-3. In **Actions → Sync competitive programming submissions**, manually run with **Preview without committing** selected. Check the planned paths, then run again without preview. Omit `schedule` until you are ready for scheduled writes.
-
-<details>
-<summary>Copy the workflow</summary>
+1. Copy this workflow to `.github/workflows/cp-sync.yml` in your archive repository. No separate config file is needed.
+2. Keep only the judges you use. Add inputs for any other judge from the [input reference](#judge-input-reference), and create the matching variables and secrets in **Settings → Secrets and variables → Actions**.
+3. To preview before writing, add `dry-run: 'true'` under `with:` and run the workflow manually from the **Actions** tab. Check the log, then remove `dry-run` when ready.
 
 ```yaml
 name: Sync competitive programming submissions
 
 on:
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Preview without committing
-        type: boolean
-        default: true
   schedule:
     - cron: '20 0 * * *'
 
 permissions:
   contents: write
-
-concurrency:
-  group: coding-solutions-sync-${{ github.repository }}-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   sync:
@@ -43,45 +31,18 @@ jobs:
         with:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
-      - uses: ThanhNguyxnOrg/cp-sync@v1
+      - name: Competitive Programming Sync
+        uses: ThanhNguyxnOrg/cp-sync@v1.0.0
         with:
-          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-          mode: ${{ vars.CP_SYNC_MODE }}
-          path-template: ${{ vars.CP_SYNC_PATH_TEMPLATE }}
-          verdicts: ${{ vars.CP_SYNC_VERDICTS }}
-          statements: ${{ vars.CP_SYNC_STATEMENTS }}
-          solution-header: ${{ vars.CP_SYNC_SOLUTION_HEADER }}
           leetcode-handle: ${{ vars.LEETCODE_HANDLE }}
           leetcode-session: ${{ secrets.LEETCODE_SESSION }}
           leetcode-csrf-token: ${{ secrets.LEETCODE_CSRF_TOKEN }}
           codeforces-handle: ${{ vars.CF_HANDLE }}
           codeforces-api-key: ${{ secrets.CF_API_KEY }}
           codeforces-api-secret: ${{ secrets.CF_API_SECRET }}
-          atcoder-handle: ${{ vars.ATCODER_HANDLE }}
-          hackerrank-handle: ${{ vars.HR_USERNAME }}
-          hackerrank-cookie: ${{ secrets.HR_COOKIE }}
-          dmoj-handle: ${{ vars.DMOJ_HANDLE }}
-          dmoj-cookie: ${{ secrets.DMOJ_COOKIE }}
-          vnoj-handle: ${{ vars.VNOJ_HANDLE }}
-          vnoj-cookie: ${{ secrets.VNOJ_COOKIE }}
-          cses-handle: ${{ vars.CSES_HANDLE }}
-          cses-cookie: ${{ secrets.CSES_COOKIE }}
-          aizu-handle: ${{ vars.AIZU_HANDLE }}
-          library-checker-handle: ${{ vars.LIBRARY_CHECKER_HANDLE }}
-          yukicoder-handle: ${{ vars.YUKICODER_HANDLE }}
-          kattis-handle: ${{ vars.KATTIS_HANDLE }}
-          kattis-token: ${{ secrets.KATTIS_TOKEN }}
-          timus-handle: ${{ vars.TIMUS_HANDLE }}
-          timus-password: ${{ secrets.TIMUS_PASSWORD }}
-          spoj-handle: ${{ vars.SPOJ_HANDLE }}
-          spoj-password: ${{ secrets.SPOJ_PASSWORD }}
-          codechef-handle: ${{ vars.CODECHEF_HANDLE }}
-          codechef-cookie: ${{ secrets.CODECHEF_COOKIE }}
 ```
 
-</details>
-
-The same workflow is available as [`examples/sync.yml`](examples/sync.yml).
+Download [`examples/sync.yml`](examples/sync.yml) for this minimal setup or [`examples/sync-all-judges.yml`](examples/sync-all-judges.yml) for a template with every judge, optional repository variables, a manual preview switch, and serialized runs. The examples pin `@v1.0.0`; use `@v1` to follow future compatible minor and patch releases when the maintainers move that tag.
 
 ### Schedule and timestamps
 
@@ -89,7 +50,7 @@ The example schedules a run at **00:20 UTC every day** on the default branch: sh
 
 The workflow time does not affect submission dates. Both Git dates use the judge's original UTC instant at Git's whole-second precision (stored with offset `+0000`). New state entries retain the source timestamp as ISO 8601 UTC, including fractional seconds when provided.
 
-The workflow checks out a real branch, uses GitHub's built-in token with `contents: write`, and serializes runs. The token must be allowed to push to that branch; if it is protected, use a dedicated archive branch or set `push: 'false'` and run locally. Only run this action with credentials in a trusted workflow and checkout, never on untrusted pull-request contents. Use a private archive unless you intend to publish your solutions and have permission. Set `CP_SYNC_STATEMENTS` to `false` before publishing if you cannot redistribute problem text.
+The workflow checks out a real branch and uses GitHub's built-in token with `contents: write`. The token must be allowed to push to that branch; if it is protected, use a dedicated archive branch or set `push: 'false'` and run locally. Only run this action with credentials in a trusted workflow and checkout, never on untrusted pull-request contents. Use a private archive unless you intend to publish your solutions and have permission. Set `statements: 'false'` before publishing if you cannot redistribute problem text.
 
 If preview finds no submissions, check that the handle variable is set, that your account has submissions matching the mode and verdict filter, and that the judge exposes their source. Read the judge-specific warnings and [credential refresh instructions](docs/judges.md#collecting-and-refreshing-browser-credentials). A preview that skips a judge is not proof that its credentials work.
 
@@ -107,9 +68,18 @@ cd /path/to/archive
 
 Set judge credentials in the environment before invoking the CLI. The archive worktree must be clean before writing. The CLI makes local commits by default, and accepts `--push` to push to the checked-out branch on `origin`. `--workspace` changes the Git workspace; `--config` is relative to the directory where the CLI was invoked. Preview contacts the judges and fetches source but writes no files, commits or refs.
 
-## Optional action inputs and advanced YAML
+## Options
 
-Set these optional **repository variables** in the copy-paste workflow. If you write your own workflow, pass the corresponding action inputs under `with:` instead.
+Add only the options you want beneath the judge inputs in the action step's `with:` block. For example, to keep all available attempts in a custom layout without copying problem statements:
+
+```yaml
+          mode: all-accepted
+          verdicts: all
+          statements: 'false'
+          path-template: 'archive/{judge}/{problem_id}/{file}'
+```
+
+The [all-judges template](examples/sync-all-judges.yml) also maps these options to optional repository variables.
 
 | Repository variable | Action input | Default and example |
 | --- | --- | --- |
@@ -118,6 +88,33 @@ Set these optional **repository variables** in the copy-paste workflow. If you w
 | `CP_SYNC_VERDICTS` | `verdicts` | `accepted`; use `all` for all available completed attempts or e.g. `accepted,wrong_answer`. |
 | `CP_SYNC_STATEMENTS` | `statements` | `true`; use `false` to skip problem READMEs. |
 | `CP_SYNC_SOLUTION_HEADER` | `solution-header` | `false`; use `true` to add problem/submission links, verdict, language, runtime/memory and original date as comments in supported languages. |
+| — | `dry-run` | `false`; use `true` to preview without writing commits. |
+| — | `push` | `true`; use `false` to keep commits in the local checkout. |
+| — | `config` | Reads `cp-sync.yml` if present. Set another path to load it instead. |
+| — | `repository-path` | `.`; set the relative path if the archive was checked out into a subdirectory. |
+
+### Judge input reference
+
+For each judge, pass the listed action input under `with:` using the corresponding `${{ vars.NAME }}` or `${{ secrets.NAME }}` expression. Judge inputs are unset by default: set a handle to enable that judge, or configure it in advanced YAML. The [judge setup guide](docs/judges.md#repository-variables-and-secrets) explains how to obtain the values.
+
+| Judge | Handle input → repository variable | Credential inputs → repository secrets |
+| --- | --- | --- |
+| LeetCode | `leetcode-handle` → `vars.LEETCODE_HANDLE` | `leetcode-session` → `secrets.LEETCODE_SESSION`<br>`leetcode-csrf-token` → `secrets.LEETCODE_CSRF_TOKEN` |
+| Codeforces / Gym | `codeforces-handle` → `vars.CF_HANDLE` | `codeforces-api-key` → `secrets.CF_API_KEY`<br>`codeforces-api-secret` → `secrets.CF_API_SECRET` |
+| AtCoder | `atcoder-handle` → `vars.ATCODER_HANDLE` | None |
+| HackerRank | `hackerrank-handle` → `vars.HR_USERNAME` | `hackerrank-cookie` → `secrets.HR_COOKIE` |
+| DMOJ | `dmoj-handle` → `vars.DMOJ_HANDLE` | `dmoj-cookie` → `secrets.DMOJ_COOKIE` |
+| VNOJ | `vnoj-handle` → `vars.VNOJ_HANDLE` | `vnoj-cookie` → `secrets.VNOJ_COOKIE` |
+| CSES | `cses-handle` → `vars.CSES_HANDLE` | `cses-cookie` → `secrets.CSES_COOKIE` |
+| Aizu Online Judge | `aizu-handle` → `vars.AIZU_HANDLE` | None |
+| Library Checker | `library-checker-handle` → `vars.LIBRARY_CHECKER_HANDLE` | None |
+| yukicoder | `yukicoder-handle` → `vars.YUKICODER_HANDLE` | None |
+| Kattis | `kattis-handle` → `vars.KATTIS_HANDLE` | `kattis-token` → `secrets.KATTIS_TOKEN` |
+| Timus | `timus-handle` → `vars.TIMUS_HANDLE` | `timus-password` → `secrets.TIMUS_PASSWORD` |
+| SPOJ | `spoj-handle` → `vars.SPOJ_HANDLE` | `spoj-password` → `secrets.SPOJ_PASSWORD` |
+| CodeChef | `codechef-handle` → `vars.CODECHEF_HANDLE` | `codechef-cookie` → `secrets.CODECHEF_COOKIE` |
+
+### Advanced YAML
 
 For per-judge options, put an optional [advanced config](examples/cp-sync.yml) at `cp-sync.yml` in the archive root, or set the action's `config` input to another path. A non-empty handle input replaces YAML's `handle` or `handle_env` and enables that judge even if YAML marks it disabled. Non-empty credential inputs replace just their matching YAML credential mappings. Empty inputs leave YAML unchanged. The CLI still reads YAML by default.
 
