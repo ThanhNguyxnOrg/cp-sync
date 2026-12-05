@@ -277,6 +277,47 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(settings, feeds | {"leetcode": [old, new]}), 1)
         self.assertEqual((self.work / next(iter(paths))).read_text(), "// code 8\n")
 
+    def test_deleting_a_solution_keeps_the_sync_checkpoint(self):
+        settings = Config([JudgeConfig("aizu", handle="alice", write_statement=False)])
+        feeds = {"aizu": [record("aizu", 1, 1700000000)]}
+        path = "platforms/aizu/problem/1.cpp"
+        self.assertEqual(self.execute(settings, feeds), 1)
+        state = (self.work / settings.state_file).read_bytes()
+        self.git.run("rm", path)
+        self.git.run("commit", "-m", "Delete the archived solution")
+        head = self.git.run("rev-parse", "HEAD")
+        with patch.object(FixtureAdapter, "source", side_effect=AssertionError("source requested")):
+            self.assertEqual(self.execute(settings, feeds), 0)
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+        self.assertFalse((self.work / path).exists())
+        self.assertEqual((self.work / settings.state_file).read_bytes(), state)
+
+    def test_deleted_legacy_leetcode_path_is_skipped_before_downloading_source(self):
+        path = "platforms/leetcode/0001-two-sum/solution.cpp"
+        solution = self.work / path
+        solution.parent.mkdir(parents=True)
+        solution.write_text("// legacy")
+        self.git.run("add", path)
+        self.git.run("commit", "-m", "[LeetCode Archive Sync] Two Sum",
+                     env={"GIT_COMMITTER_DATE": "2023-11-14T22:13:20+00:00"})
+        self.git.run("rm", path)
+        self.git.run("commit", "-m", "Delete the legacy solution")
+        head = self.git.run("rev-parse", "HEAD")
+        settings = Config([JudgeConfig(
+            "leetcode", handle="alice", mode="latest-per-language", legacy_commit_prefix="[LeetCode Archive Sync]",
+        )])
+        old = record("leetcode", 1, 1700000000, problem_name="Two Sum", problem_id="two-sum")
+        other = record("leetcode", 2, 1700000000, problem_name="Another Problem", problem_id="another-problem")
+        with (patch.object(FixtureAdapter, "problem_index", return_value="0001", create=True),
+              patch.object(FixtureAdapter, "source", side_effect=AssertionError("source requested"))):
+            self.assertEqual(self.execute(settings, {"leetcode": [old]}), 0)
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+        self.assertFalse(solution.exists())
+        self.assertFalse((self.work / settings.state_file).exists())
+        with patch.object(FixtureAdapter, "problem_index", return_value="0002", create=True):
+            self.assertEqual(self.execute(settings, {"leetcode": [other]}), 1)
+        self.assertTrue((self.work / "platforms/leetcode/0002-another-problem/solution.cpp").exists())
+
     def test_limit_can_resume_and_missing_source_is_not_checkpointed(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", max_submissions=1)])
         missing = record("atcoder", 1, 1700000000, code=None)

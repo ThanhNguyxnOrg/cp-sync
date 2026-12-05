@@ -28,7 +28,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Judge | Credential keys → default environment variables | History and source |
 | --- | --- | --- |
 | LeetCode | `session` → `LEETCODE_SESSION`; `csrf` → `LEETCODE_CSRF_TOKEN` | Authenticated GraphQL, listing via `submissionList`, code via `submissionDetails`. |
-| Codeforces | `api_key` → `CF_API_KEY`; `api_secret` → `CF_API_SECRET` | Signed `user.status` with `includeSources=true`; reads source from the API response. |
+| Codeforces | `api_key` → `CF_API_KEY`; `api_secret` → `CF_API_SECRET` | Signed `user.status` lists history without source, then requests source for selected submissions with `includeSources=true`. |
 | AtCoder | None | AtCoder Problems index for history, official public submission pages for code. |
 | HackerRank | `cookie` → `HR_COOKIE` | Undocumented authenticated community REST history and per-submission detail. |
 | DMOJ / VNOJ | `cookie` → `DMOJ_COOKIE` / `VNOJ_COOKIE` | DMOJ API v2 with user/verdict filters and authenticated raw code. |

@@ -34,6 +34,7 @@ class HackerRank(Adapter):
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
+        self.skip_submission_ids = set()
         cookie = config.secret("cookie", "HR_COOKIE").strip()
         if not any(part.strip().startswith("_hrank_session=") for part in cookie.split(";")):
             if ";" in cookie or cookie.startswith(("cookie:", "Cookie:")):
@@ -106,6 +107,8 @@ class HackerRank(Adapter):
                 sid = value(item, "id", "submission_id", "submissionId")
                 if not slug or not str(sid).isdigit():
                     print("hackerrank: skipping a submission without a challenge slug or ID")
+                    continue
+                if str(sid) in self.skip_submission_ids:
                     continue
                 name = value(challenge, "name", "title") or slug
                 base = f"/contests/{urlpart(contest)}" if contest != "master" else ""

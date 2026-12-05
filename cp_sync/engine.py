@@ -105,14 +105,14 @@ def select(submissions, judge, entries, existing_ids):
         slot = group(item, judge.mode)
         quality = rank(item, judge.mode)[start:]
         current = entries.get(slot)
+        if judge.mode == "all-accepted" and (current or item.submission_id in existing_ids):
+            continue
         if current:
             current_rank = current["rank"][start:]
             if current.get("submitted_at"):
                 current_rank[-3] = timestamp(current["submitted_at"]).timestamp()
             if quality <= current_rank:
                 continue
-        if judge.mode == "all-accepted" and item.submission_id in existing_ids:
-            continue
         if slot not in groups or quality > rank(groups[slot], judge.mode)[start:]:
             groups[slot] = item
     return sorted(groups.items(), key=lambda pair: rank(pair[1], "latest"))
@@ -166,18 +166,19 @@ def previous_ids(tracked, judge):
             and len(Path(path).parts) == depth and Path(path).stem.isdigit()}
 
 
-def legacy_cutoff(git, prefix):
+def legacy_checkpoint(git, prefix):
     if not prefix:
-        return None
+        return None, set()
     if git.run("rev-parse", "--is-shallow-repository").strip() == "true":
         raise SyncError("legacy_commit_prefix requires full Git history (fetch-depth: 0)")
     if git.command("rev-parse", "--verify", "HEAD").returncode:
-        return None
-    for record in git.run("log", "--format=%ct%x09%s").splitlines():
-        when, _, subject = record.partition("\t")
+        return None, set()
+    for record in git.run("log", "--format=%H%x09%ct%x09%s").splitlines():
+        commit, when, subject = record.split("\t", 2)
         if subject.startswith(prefix):
-            return timestamp(when)
-    return None
+            paths = git.run("ls-tree", "-r", "--name-only", "-z", commit)
+            return timestamp(when), set(paths.rstrip("\0").split("\0"))
+    return None, set()
 
 
 def run(git, config, *, dry_run=False, adapters=None):
@@ -198,21 +199,34 @@ def run(git, config, *, dry_run=False, adapters=None):
         adapter = (adapters or ADAPTERS)[judge.name](judge)
         archive_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), judge.mode])
         entries = state["archives"].setdefault(archive_key, {})
-        cutoff = legacy_cutoff(git, judge.legacy_commit_prefix)
-        candidates = select(adapter.list_submissions(), judge, entries, previous_ids(tracked, judge))
+        cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
+        existing_ids = previous_ids(tracked, judge)
+        if judge.mode == "all-accepted" and hasattr(adapter, "skip_submission_ids"):
+            adapter.skip_submission_ids = existing_ids | entries.keys()
+        candidates = select(adapter.list_submissions(), judge, entries, existing_ids)
         for slot, item in candidates:
-            pending.append((item, slot, judge, adapter, entries, cutoff))
+            pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths))
     pending.sort(key=lambda event: rank(event[0], "latest"))
     counts = Counter()
     statements = {}
     writes = 0
-    for item, slot, judge, adapter, entries, cutoff in pending:
+    for item, slot, judge, adapter, entries, cutoff, legacy_paths in pending:
         if judge.max_submissions and counts[judge.name] >= judge.max_submissions:
             continue
         if judge.public_only:
             counts[judge.name] += 1
             print(f"Would archive public metadata for {judge.name} submission {item.submission_id} (source not requested)")
             continue
+        current = entries.get(slot)
+        old = git.path(current["path"]) if current else None
+        legacy = cutoff and old is None and item.verdict == "accepted"
+        if legacy and item.submitted_at <= cutoff:
+            if not item.problem_index and hasattr(adapter, "problem_index"):
+                item = replace(item, problem_index=adapter.problem_index(item))
+            if item.problem_index:
+                path = solution_path(file_fields(item, judge), judge)
+                if path in legacy_paths or path in tracked:
+                    continue
         if hasattr(adapter, "details"):
             item = adapter.details(item)
         else:
@@ -220,8 +234,6 @@ def run(git, config, *, dry_run=False, adapters=None):
         fields = file_fields(item, judge)
         relative = solution_path(fields, judge)
         solution = git.path(relative)
-        current = entries.get(slot)
-        old = git.path(current["path"]) if current else None
         if solution in (state_path, stats):
             raise SyncError("solution path overlaps a state or stats file")
         if not item.code or not item.code.strip():
@@ -230,8 +242,8 @@ def run(git, config, *, dry_run=False, adapters=None):
         if relative in managed_paths and solution != old:
             raise SyncError(f"refusing to overwrite an archive path owned by another slot: {relative}; "
                             "choose a distinct path_template for each problem, submission or mode")
-        allow_legacy = cutoff and relative in tracked and old is None and item.verdict == "accepted"
-        if allow_legacy and item.submitted_at <= cutoff:
+        allow_legacy = legacy and relative in tracked
+        if legacy and item.submitted_at <= cutoff and (allow_legacy or relative in legacy_paths):
             continue
         if solution.exists() and solution != old and not allow_legacy:
             if judge.mode == "all-accepted" and item.code and solution.read_text(encoding="utf-8").rstrip("\n") in (

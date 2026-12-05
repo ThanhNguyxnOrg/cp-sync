@@ -191,13 +191,15 @@ Both templates accept `judge`, `handle`, `mode`, `contest_id`, `contest_slug`, `
 
 Sync state is checked before downloading selected source, and statements are cached per problem during each run. Public history may still be rescanned so older backfills, broadened verdict filters and previously unavailable source can be discovered. If a judge denies a statement, source can still be archived.
 
+Keep `.cp-sync/state.json` tracked when deleting an archived solution. The same submission will not be downloaded or committed again for the same judge, handle, and mode; a newer eligible submission can still replace it in a latest or best mode. To re-sync a deleted cp-sync solution, remove its matching entry from the state file and commit that change before running sync again. Legacy LeetCode paths also remain recorded in the checkpoint commit, even if their files are later deleted.
+
 The engine orders one run's commits by submission time across judges. Existing submission IDs in the standard Codeforces and HackerRank layouts are recognized without creating duplicate commits. A non-fast-forward push retries once on top of upstream changes without forcing; overlapping archive edits may conflict, in which case rerun from a fresh checkout.
 
 ## Migrate the Competitive Programming Archive
 
 For [the reference archive](https://github.com/RealThanhNguyxn/competitive-programming), use [its config](examples/competitive-programming.cp-sync.yml) and [its workflow](examples/competitive-programming.sync.yml). Copy them to `cp-sync.yml` and `.github/workflows/cp-sync.yml`, keep existing secrets and variables, and add the LeetCode account username as the `LEETCODE_HANDLE` variable. Disable the three previous sync workflows before enabling writes. Keep validation if you still maintain those scripts.
 
-This migration keeps the existing layout. Codeforces and HackerRank skip already-tracked numeric submission IDs across their platform directories. LeetCode has no submission IDs in legacy paths, so the migration checks tracked solution paths against the latest original timestamp found in the legacy `[LeetCode Archive Sync]` commit history (`fetch-depth: 0` required). It preserves older tracked solutions and continues keeping the newest solution per language, not historical versions already overwritten by the old tool. It writes new commits under a different prefix, so the legacy checkpoint does not move. Existing platform READMEs and old metadata are untouched.
+This migration keeps the existing layout. Codeforces and HackerRank skip already-tracked numeric submission IDs across their platform directories; when migrating, keep any seeded state entries so those IDs remain known after file deletion. LeetCode has no submission IDs in legacy paths, so the migration checks solution paths and the timestamp in the latest legacy `[LeetCode Archive Sync]` commit (`fetch-depth: 0` required). The checkpoint tree also covers paths deleted since that commit. It preserves older tracked solutions and continues keeping the newest solution per language, not historical versions already overwritten by the old tool. It writes new commits under a different prefix, so the legacy checkpoint does not move. Existing platform READMEs and old metadata are untouched.
 
 ## Development
 

@@ -18,6 +18,7 @@ class LeetCode(Adapter):
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
+        self.problem_indices = {}
         session = config.secret("session", "LEETCODE_SESSION")
         csrf = config.secret("csrf", "LEETCODE_CSRF_TOKEN")
         self.headers = {
@@ -69,6 +70,20 @@ class LeetCode(Adapter):
     @staticmethod
     def metric(value, unit):
         return number(str(value).removesuffix(unit).strip())
+
+    def problem_index(self, submission):
+        slug = submission.problem_id
+        if slug not in self.problem_indices:
+            try:
+                question = self.graphql(
+                    "query ($slug: String!) { question(titleSlug: $slug) { questionId } }",
+                    slug=slug,
+                ).get("question")
+            except SyncError:
+                question = None
+            question_id = (question or {}).get("questionId")
+            self.problem_indices[slug] = str(question_id).zfill(4) if question_id else ""
+        return self.problem_indices[slug]
 
     def details(self, submission):
         try:
