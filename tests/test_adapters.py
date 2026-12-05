@@ -508,6 +508,31 @@ class AdaptersTest(unittest.TestCase):
         self.assertNotIn("問題文", statement.body)
         self.assertIn("Older statement.", adapter.statement(SimpleNamespace(problem_url=plain)).body)
 
+    def test_atcoder_uses_live_title_and_reuses_task_page_when_index_is_stale(self):
+        base = "https://atcoder.jp/contests/abc487"
+        item = {"id": 501, "epoch_second": 1700000500, "user_id": "alice", "result": "AC",
+                "contest_id": "abc487", "problem_id": "abc487_a", "language": "C++23"}
+        source = '<pre id="submission-code">int main() {}</pre>'
+        adapter = self.adapter("atcoder", [
+            (INDEX + "/resources/problems.json", []),
+            (INDEX + "/atcoder-api/v3/user/submissions", [item, item | {"id": 502}]),
+            (f"{base}/submissions/501", source),
+            (f"{base}/tasks/abc487_a", '<meta property="og:title" content="A - Inch">'
+             '<div id="task-statement"><p>Convert centimeters to inches.</p></div>'),
+            (f"{base}/submissions/502", source),
+            (f"{base}/submissions/503", source),
+        ])
+        first, second = list(adapter.list_submissions())
+        self.assertEqual(first.problem_name, "abc487_a")
+        first, second = adapter.details(first), adapter.details(second)
+        self.assertEqual((first.problem_name, second.problem_name), ("Inch", "Inch"))
+        self.assertEqual(first.code, "int main() {}")
+        self.assertIn("Convert centimeters", adapter.statement(first).body)
+        self.assertEqual(adapter.details(replace(
+            second, url=f"{base}/submissions/503", problem_name="Indexed title",
+        )).problem_name, "Indexed title")
+        self.assertFalse(adapter.http.responses)
+
     def test_dmoj_family_validates_page_and_reads_authenticated_plain_source(self):
         for name, origin in (("dmoj", "https://dmoj.ca"), ("vnoj", "https://oj.vnoi.info")):
             with self.subTest(name=name):
