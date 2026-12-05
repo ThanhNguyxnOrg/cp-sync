@@ -195,14 +195,14 @@ class CodeChef(ExperimentalWebAdapter):
 
     def details(self, submission):
         code = self.source(submission)
-        title, _ = self.problem(submission) if code else ("", None)
+        title = self.problem(submission)[0] if code else ""
         return replace(submission, code=code, problem_name=title or submission.problem_name)
 
     def problem(self, submission):
         url = submission.problem_url
         if url not in self.problems and not self.statements_paused:
             contest = (submission.contest_id or "PRACTICE").upper()
-            self.problems[url] = ("", None)
+            self.problems[url] = ("", None, None)
             for code in dict.fromkeys((contest, "PRACTICE")):
                 path = f"/api/contests/{urlpart(code)}/problems/{urlpart(submission.problem_id)}"
                 try:
@@ -218,15 +218,50 @@ class CodeChef(ExperimentalWebAdapter):
                         or data.get("problem_code") != submission.problem_id):
                     continue
                 title = data.get("problem_name")
-                body = data.get("body")
                 self.problems[url] = (title.strip() if isinstance(title, str) else "",
-                                      body if isinstance(body, str) and body.strip() else None)
+                                      data.get("body"), data.get("problemComponents"))
                 break
-        return self.problems.get(url, ("", None))
+        return self.problems.get(url, ("", None, None))
+
+    @staticmethod
+    def structured_statement(components):
+        if not isinstance(components, dict):
+            return None
+        statement = components.get("statement")
+        if not isinstance(statement, str) or not statement.strip():
+            return None
+        sections = [statement.strip()]
+        for key, heading in (("inputFormat", "Input Format"), ("outputFormat", "Output Format"),
+                             ("constraints", "Constraints"), ("subtasks", "Subtasks")):
+            text = components.get(key)
+            if components.get(f"{key}State") is not False and isinstance(text, str) and text.strip():
+                sections.append(f"### {heading}\n\n{text.strip()}")
+        samples = components.get("sampleTestCases")
+        if isinstance(samples, list):
+            number = 1
+            for sample in samples:
+                if not isinstance(sample, dict):
+                    continue
+                tests = []
+                for key in ("input", "output"):
+                    text = sample.get(key)
+                    if isinstance(text, str):
+                        fence = "`" * max(3, max(map(len, re.findall(r"`+", text)), default=0) + 1)
+                        text = text.rstrip("\r\n")
+                        tests.append(f"**{key.title()}**\n\n{fence}\n{text}\n{fence}")
+                explanation = sample.get("explanation")
+                if isinstance(explanation, str) and explanation.strip():
+                    tests.append(f"**Explanation**\n\n{explanation.strip()}")
+                if tests:
+                    sections.append(f"### Sample {number}\n\n" + "\n\n".join(tests))
+                    number += 1
+        return "\n\n".join(sections)
 
     def statement(self, submission):
-        _, body = self.problem(submission)
-        if not body:
+        _, body, components = self.problem(submission)
+        if text := self.structured_statement(components):
+            return ProblemStatement(text)
+        if not isinstance(body, str) or not body.strip():
             return self.read_statement(submission.problem_url, "#problem-statement, .problem-statement",
                                        headers=self.headers)
         soup = BeautifulSoup(body, "html.parser")

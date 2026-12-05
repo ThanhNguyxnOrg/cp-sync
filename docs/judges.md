@@ -149,6 +149,8 @@ Sign in at [CodeChef](https://www.codechef.com/) and put the username from `/use
 
 For a relative Recent Activity label such as `21 min ago`, the adapter reads the original timestamp from CodeChef's submission details and checks that the submission ID, problem, and account match. It skips the row if it cannot verify the timestamp instead of estimating a commit date. Links to problems in practice courses are preserved in the archived statement.
 
+When CodeChef provides structured statement sections, the adapter uses those sections rather than the legacy response body, which can contain the editor's example problem. Existing archive READMEs are not overwritten.
+
 For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. Problem statements are best effort: access controls or markup changes on these sites can prevent copying them.
 
 The `verdicts` filter applies only to completed submissions exposed by the judge's history and source routes. In particular, CodeChef covers only results exposed by its profile or Recent Activity, CSES only results linked by its task pages, and public judges may hide the source of failed attempts.
