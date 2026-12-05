@@ -12,11 +12,12 @@ MAX_RETRY_AFTER = 120
 
 
 class HTTPError(SyncError):
-    def __init__(self, host, status, blocked_by=None, *, retry_after=None):
+    def __init__(self, host, status, blocked_by=None, *, retry_after=None, response=None):
         super().__init__(f"{host}: HTTP {status}")
         self.status = status
         self.blocked_by = blocked_by
         self.retry_after = retry_after
+        self.response = response
 
 
 class RequestBudgetExceeded(SyncError):
@@ -83,11 +84,11 @@ class HTTP:
                     raise SyncError(f"{host}: request failed") from None
             else:
                 if block := access_block(response):
-                    raise HTTPError(host, response.status_code, block)
+                    raise HTTPError(host, response.status_code, block, response=response)
                 if 200 <= response.status_code < 300:
                     return response
                 if not retryable_status(response.status_code):
-                    raise HTTPError(host, response.status_code)
+                    raise HTTPError(host, response.status_code, response=response)
                 retry = retry_after_seconds(response.headers.get("Retry-After", ""))
                 if attempt == 2 or (deadline is None and retry is not None and retry > MAX_RETRY_AFTER):
                     raise HTTPError(host, response.status_code, retry_after=retry)

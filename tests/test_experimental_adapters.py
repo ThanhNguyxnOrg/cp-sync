@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -114,12 +115,25 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         login.status_code = 200
         login._content = b""
         login.raw = SimpleNamespace(_original_response=SimpleNamespace(msg=headers))
+        login.cookies.set("session", "fixture-cookie")
         forbidden = Response()
         forbidden.status_code = 403
-        forbidden._content = b"forbidden"
+        forbidden.headers.update({
+            "Server": "cloudflare", "CF-Ray": "example-IAD", "CF-Cache-Status": "DYNAMIC",
+            "Content-Type": "text/html; charset=UTF-8", "Set-Cookie": "other=fixture-other",
+        })
+        forbidden.cookies.set("other", "fixture-other")
+        forbidden._content = (
+            b"<title>Forbidden\nfixture-token fixture-cookie fixture-other /users/alice?hidden=value</title>"
+        )
+
+        def send_response(request, **kwargs):
+            result = login if request.method == "POST" else forbidden
+            result.request = request
+            return result
 
         with patch.dict(os.environ, {"KATTIS_TOKEN": "fixture-token"}), redirect_stdout(io.StringIO()) as output:
-            with patch.object(http.session.get_adapter(base), "send", side_effect=[login, forbidden]) as send:
+            with patch.object(http.session.get_adapter(base), "send", side_effect=send_response) as send:
                 self.assertEqual(adapter.list_submissions(), [])
         post, get = (call.args[0] for call in send.call_args_list)
         self.assertEqual((post.method, post.url), ("POST", base + "/login"))
@@ -130,6 +144,40 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertIn("history request to /users/alice failed (HTTP 403)", output.getvalue())
         self.assertNotIn("tab=submissions", output.getvalue())
         self.assertNotIn("fixture-", output.getvalue())
+        self.assertNotIn("hidden=value", output.getvalue())
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
+        diagnostic, _ = json.JSONDecoder().raw_decode(output.getvalue().split("; ", 1)[1])
+        self.assertEqual(diagnostic, {
+            "login_cookie_names": ["session"], "history_cookie_sent": True, "server": "cloudflare",
+            "cf-ray": "example-IAD", "cf-cache-status": "DYNAMIC", "content-type": "text/html; charset=UTF-8",
+            "title": "Forbidden [redacted] [redacted] [redacted] /users/alice",
+        })
+
+    def test_kattis_history_challenge_without_cookies_truncates_title(self):
+        base = "https://open.kattis.com"
+        http = HTTP(interval=0)
+        self.addCleanup(http.session.close)
+        adapter = ADAPTERS["kattis"](JudgeConfig("kattis", handle="alice"), http)
+
+        def send_response(request, **kwargs):
+            result = Response()
+            result.request = request
+            result.status_code = 200 if request.method == "POST" else 403
+            result._content = b""
+            if result.status_code == 403:
+                result.headers["CF-Mitigated"] = "challenge"
+                result._content = b"<title>" + b"A" * 90 + b"</title>"
+            return result
+
+        with patch.dict(os.environ, {"KATTIS_TOKEN": "fixture-token"}), redirect_stdout(io.StringIO()) as output:
+            with patch.object(http.session.get_adapter(base), "send", side_effect=send_response):
+                self.assertEqual(adapter.list_submissions(), [])
+        self.assertIn("failed (HTTP 403, Cloudflare challenge)", output.getvalue())
+        diagnostic, _ = json.JSONDecoder().raw_decode(output.getvalue().split("; ", 1)[1])
+        self.assertEqual(diagnostic, {
+            "login_cookie_names": [], "history_cookie_sent": False,
+            "cf-mitigated": "challenge", "title": "A" * 80,
+        })
 
     def test_kattis_contest_problem_and_statement_format(self):
         base = "https://open.kattis.com"

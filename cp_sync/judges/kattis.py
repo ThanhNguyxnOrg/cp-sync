@@ -1,6 +1,9 @@
+import json
 import re
 from contextlib import contextmanager
-from urllib.parse import urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
+
+from bs4 import BeautifulSoup
 
 from ..http import HTTPError
 from ..model import Submission, normalize_verdict, number, urlpart
@@ -8,6 +11,37 @@ from .experimental import ExperimentalWebAdapter, Unavailable
 
 PROBLEM_PATH = re.compile(r"/(?:contests/[^/]+/)?problems/([a-z0-9_-]+)/?")
 INLINE_MATH = re.compile(r"\\\((.+?)\\\)", re.S)
+DIAGNOSTIC_HEADERS = ("server", "cf-ray", "cf-mitigated", "cf-cache-status", "content-type")
+
+
+def history_403_diagnostic(login, response, token):
+    request = response.request
+    cookie_header = request.headers.get("Cookie", "")
+    login_cookies = list(login.cookies)
+    secrets = {token, urlsplit(request.url).query}
+    secrets.update(cookie.value for cookie in (*login_cookies, *response.cookies))
+    secrets.update(part.partition("=")[2].strip().strip('"') for part in cookie_header.split(";"))
+    redactions = {
+        encoded for value in secrets if value
+        for encoded in (value, quote(value, safe=""), quote_plus(value, safe=""))
+    }
+    pattern = re.compile("|".join(map(re.escape, sorted(redactions, key=len, reverse=True))))
+
+    def safe(value):
+        value = re.split(r"\?|%3[fF]", pattern.sub("[redacted]", value), maxsplit=1)[0]
+        return " ".join(value.split())
+
+    diagnostic = {
+        "login_cookie_names": sorted({safe(cookie.name) for cookie in login_cookies}),
+        "history_cookie_sent": bool(cookie_header),
+    }
+    for header in DIAGNOSTIC_HEADERS:
+        if header in response.headers:
+            diagnostic[header] = safe(response.headers[header])
+    title = BeautifulSoup(response.text, "html.parser").title
+    if title is not None:
+        diagnostic["title"] = safe(title.get_text())[:80]
+    return json.dumps(diagnostic)
 
 
 class Kattis(ExperimentalWebAdapter):
@@ -21,7 +55,7 @@ class Kattis(ExperimentalWebAdapter):
         return super().page(url, headers=self.headers, **kwargs)
 
     @contextmanager
-    def history_request(self, url):
+    def history_request(self, url, *, login=None, token=None):
         try:
             yield
         except HTTPError as error:
@@ -30,7 +64,10 @@ class Kattis(ExperimentalWebAdapter):
             detail = f"HTTP {error.status}"
             if error.blocked_by:
                 detail += f", {error.blocked_by}"
-            raise Unavailable(f"history request to {urlsplit(url).path} failed ({detail})") from None
+            message = f"history request to {urlsplit(url).path} failed ({detail})"
+            if error.status == 403 and login is not None and error.response is not None:
+                message += f"; {history_403_diagnostic(login, error.response, token)}"
+            raise Unavailable(message) from None
 
     def history(self):
         token = (self.config.secret("token", "KATTIS_TOKEN", optional=True) or "").strip()
@@ -52,7 +89,7 @@ class Kattis(ExperimentalWebAdapter):
             params = {"tab": "submissions", "page": page_index}
             if self.config.accepted_only:
                 params["status"] = "AC"
-            with self.history_request(url):
+            with self.history_request(url, login=login, token=token):
                 page = self.page(url, params=params)
             table = (page.select_one("#submissions-tab table.table2.double-rows")
                      or page.select_one("table.table2.double-rows")
