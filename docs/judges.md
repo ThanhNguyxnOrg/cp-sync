@@ -125,7 +125,7 @@ In GitHub Actions, use a repository variable for `KATTIS_HANDLE` and a repositor
 
 ### Timus (experimental)
 
-Find the numeric JUDGE_ID assigned to your account (also the `id` in your Timus author profile URL). Put it in `TIMUS_HANDLE` and save the Timus account password as `TIMUS_PASSWORD`. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your recent submissions have code links. The adapter reads the main archive status pages filtered by author and follows the server's next cursor. It sends credentials in the HTTPS source form body, not as query parameters, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). The example uses `Asia/Yekaterinburg`; confirm it matches the status page's displayed time before enabling writes. Contest history outside the main archive is not included.
+Put the numeric JUDGE_ID assigned by Timus (the number in `author.aspx?id=...`, not your display name) in the repository variable `TIMUS_HANDLE`. Store the Timus password for that same account in the repository secret `TIMUS_PASSWORD`. No browser cookie is needed. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your accepted submissions have source links. The adapter follows the main archive's author-filtered history and submits the credentials in the HTTPS source form body, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). It defaults to one best accepted solution per problem and interprets status times in `Asia/Yekaterinburg`; confirm the displayed timezone before enabling writes. Contest history outside the main archive is not included.
 
 ### SPOJ (experimental)
 

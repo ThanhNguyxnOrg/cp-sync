@@ -504,6 +504,36 @@ class EngineTests(unittest.TestCase):
         self.assertFalse((self.work / old / "solution-1.txt").exists())
         self.assertEqual((self.work / old / "solution.cpp").read_text(), "// newer\n")
 
+    def test_timus_migration_preserves_sources_and_normal_sync_uses_the_checkpoint(self):
+        settings = Config([JudgeConfig("timus", handle="7")], author_name="Archive Owner")
+        older = record("timus", 11, 1700000000, problem_id="1000", problem_name="A Plus B", runtime=0.01)
+        best = record("timus", 12, 1700000001, problem_id="1000", problem_name="A Plus B",
+                      runtime=0.01, memory=256, language="GCC 13.2 x64")
+        folder = self.work / "platforms/timus/1000-a-plus-b"
+        folder.mkdir(parents=True)
+        (folder / "solution.cpp").write_text(older.code + "\n")
+        (folder / "12.txt").write_text(best.code + "\n")
+        self.git.run("add", "platforms/timus")
+        self.git.run("commit", "-m", "Import legacy Timus sources")
+        feeds = {"timus": [older, best]}
+        migrate_archive(self.git, settings, adapters={"timus": lambda _: FixtureAdapter(feeds["timus"])})
+        self.assertEqual((folder / "solution-11.cpp").read_text(), older.code + "\n")
+        self.assertEqual((folder / "solution.c").read_text(), best.code + "\n")
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         ["README.md", "solution-11.cpp", "solution.c"])
+        self.assertEqual(self.execute(settings, feeds), 0)
+
+        new = record("timus", 13, 1700000010, problem_id="1001", problem_name="Reverse Root",
+                     runtime=0.015, memory=936, language="GCC 13.2 x64")
+        feeds["timus"].append(new)
+        self.assertEqual(self.execute(settings, feeds), 1)
+        created = self.work / "platforms/timus/1001-reverse-root"
+        self.assertEqual(sorted(path.name for path in created.iterdir()), ["README.md", "solution.c"])
+        self.assertEqual(self.git.run("log", "-1", "--format=%at %ct %an %s").strip(),
+                         "1700000010 1700000010 Archive Owner "
+                         "[Timus] 1001. Reverse Root - Runtime 15 ms, Memory 936 KB")
+        self.assertEqual(self.execute(settings, feeds), 0)
+
     def test_migration_keeps_programs_and_text_files_that_do_not_match_the_submission(self):
         settings = Config([JudgeConfig("hackerrank", handle="alice", write_statement=False)])
         folder = self.work / "platforms/hackerrank/master/problem"

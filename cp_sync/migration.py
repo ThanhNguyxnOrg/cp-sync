@@ -70,7 +70,7 @@ def repair_codeforces_examples(original, rendered):
     return original
 
 
-def match_leetcode(git, adapter, path, records, cache, budget):
+def match_source(git, adapter, path, records, cache, budget):
     extension = path.suffix.lstrip(".")
     src = git.path(path.as_posix()).read_text(encoding="utf-8").rstrip("\n")
     by_content = []
@@ -85,7 +85,8 @@ def match_leetcode(git, adapter, path, records, cache, budget):
                 break
             budget[0] -= 1
             try:
-                cache[sid] = adapter.details(item)
+                cache[sid] = (adapter.details(item) if hasattr(adapter, "details")
+                              else replace(item, code=adapter.source(item)))
             except JUDGE_ERRORS:
                 cache[sid] = None
         detail = cache[sid]
@@ -141,7 +142,11 @@ def resolve_folder(git, adapter, judge, paths, owned, records, by_slug, cache, b
         if not sid and judge.name == "leetcode" and len(paths) > 1:
             folder_slug = path.parent.name
             candidates = by_slug.get(folder_slug.partition("-")[2] or folder_slug, ())
-            item = match_leetcode(git, adapter, path, candidates, cache, budget)
+            item = match_source(git, adapter, path, candidates, cache, budget)
+        if not sid and judge.name == "timus" and path.stem == "solution":
+            problem_id = path.parent.name.partition("-")[0]
+            candidates = [record for record in by_slug.get(problem_id, ()) if record.problem_id == problem_id]
+            item = match_source(git, adapter, path, candidates, cache, budget)
         if item:
             found[path] = item
     counts = Counter(item.submission_id for item in found.values())
@@ -158,7 +163,7 @@ def moves_for_folder(git, judge, paths, found):
         if winner is None and path == best and path.stem == "solution":
             continue
         stem = "solution" if path == winner else f"solution-{item.submission_id}"
-        ext = "txt" if path.suffix == ".txt" else file_fields(item, judge)["ext"]
+        ext = "txt" if path.suffix == ".txt" and judge.name != "timus" else file_fields(item, judge)["ext"]
         target = path.with_name(f"{stem}.{ext}")
         if path != target:
             moves[path] = target
@@ -260,7 +265,7 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
             cursor["match"] = folder_name
         winner, folder_moves = moves_for_folder(git, judge, paths, found)
         discarded = set()
-        if winner is not None and language(found[winner].language)[0] != "text":
+        if judge.name != "timus" and winner is not None and language(found[winner].language)[0] != "text":
             for path, item in found.items():
                 if (path != winner and language(item.language)[0] == "text" and path.suffix.casefold() == ".txt"
                         and verified_text_answer(git.path(path.as_posix()), item, adapter)):
@@ -371,7 +376,8 @@ def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh,
     print(f"{judge.name}: migration moves={len(moves)}, text answers removed={len(removals)}, "
           f"unmatched={remaining}, deferred folders={deferred}, "
           f"statement candidates={len(readmes)}, statement attempts={lookup_done}, statements rendered={rendered}, "
-          f"LeetCode content lookups={config.migration_match_limit - budget[0]}")
+          f"{'Timus' if judge.name == 'timus' else 'LeetCode'} "
+          f"content lookups={config.migration_match_limit - budget[0]}")
     if check_examples:
         print(f"{judge.name}: example repair candidates={len(example_repairs)}, examples repaired={repaired}")
     return changes
