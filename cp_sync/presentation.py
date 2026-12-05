@@ -9,9 +9,10 @@ JUDGE_LABELS = {
     "timus": "Timus", "spoj": "SPOJ", "codechef": "CodeChef",
 }
 METRIC_UNITS = {
+    "kattis": ("s", ""),
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
-    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"), "kattis": ("s", ""),
+    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"),
 }
 
 COMMENT_PREFIXES = {
