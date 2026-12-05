@@ -5,7 +5,14 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
 from ..http import HTTPError
-from ..model import ProblemStatement, Submission, SyncError, normalize_verdict, urlpart
+from ..model import (
+    ProblemStatement,
+    Submission,
+    SyncError,
+    normalize_verdict,
+    timestamp,
+    urlpart,
+)
 from ..statement import statement_markdown
 from .experimental import ExperimentalWebAdapter, Unavailable
 
@@ -104,38 +111,68 @@ class CodeChef(ExperimentalWebAdapter):
             if date is None:
                 date = column(lambda label: label == "time" or any(
                     term in label for term in ("date", "submitted", "submission time")))
-            when = self.original_time(date, (
-                "%I:%M %p %d/%m/%y", "%d %b %Y %H:%M:%S", "%d %b %Y %H:%M",
-            ))
-            if not when:
-                continue
             row_contest, row_problem = contest, problem
+            target = None
             if not row_problem:
                 node = column(lambda label: label == "problem")
                 link = node.select_one("a[href]") if node else None
                 target = self.local_url(self.base + "/", link["href"]) if link else None
-                match = re.fullmatch(r"(?:/([A-Za-z0-9_-]+))?/problems/([A-Za-z0-9_-]+)/?",
-                                     urlsplit(target).path) if target else None
+                match = re.fullmatch(
+                    r"(?:/practice/course/[A-Za-z0-9_-]+)?(?:/([A-Za-z0-9_-]+))?/problems/([A-Za-z0-9_-]+)/?",
+                    urlsplit(target).path,
+                ) if target else None
                 if not match:
                     raise Unavailable("CodeChef recent activity problem links changed")
                 row_contest, row_problem = match[1] or "", match[2]
             prefix = f"/{urlpart(row_contest)}" if row_contest else ""
-            runtime = column(lambda label: label.startswith(("runtime", "execution time", "time (")))
-            memory = column(lambda label: label.startswith("memory"))
+            runtime_cell = column(lambda label: label.startswith(("runtime", "execution time", "time (")))
+            memory_cell = column(lambda label: label.startswith("memory"))
+            runtime_scales = {"s": 1000, "sec": 1000, "ms": 1}
+            memory_scales = {"kb": 0.001, "mb": 1, "gb": 1000}
+            runtime = self.metric(runtime_cell.get_text(" ", strip=True), runtime_scales) if runtime_cell else None
+            memory = self.metric(memory_cell.get_text(" ", strip=True), memory_scales) if memory_cell else None
+            if not problem and date is not None and re.search(r"\bago$", date.get("title", "").strip(), re.I):
+                if not self.config.allows_verdict(verdict):
+                    continue
+                info = self.submission_info(sid, row_problem)
+                if not info:
+                    continue
+                when = timestamp(info["submissionDate"] / 1000)
+                if runtime is None:
+                    runtime = self.metric(f"{info.get('submissionTime')} s", runtime_scales)
+                if memory is None:
+                    memory = self.metric(str(info.get("submissionMemory")), {**memory_scales, "m": 1})
+            else:
+                when = self.original_time(date, (
+                    "%I:%M %p %d/%m/%y", "%d %b %Y %H:%M:%S", "%d %b %Y %H:%M",
+                ))
+            if not when:
+                continue
             yield Submission(
                 self.config.name, sid, row_problem, row_problem, when, lang.get_text(" ", strip=True),
-                self.base + detail["href"], f"{self.base}{prefix}/problems/{urlpart(row_problem)}",
-                contest_id=row_contest, verdict=verdict,
-                runtime=self.metric(runtime, {"s": 1000, "sec": 1000, "ms": 1}),
-                memory=self.metric(memory, {"kb": 0.001, "mb": 1, "gb": 1000}),
+                self.base + detail["href"], target or f"{self.base}{prefix}/problems/{urlpart(row_problem)}",
+                contest_id=row_contest, verdict=verdict, runtime=runtime, memory=memory,
             )
 
+    def submission_info(self, sid, problem):
+        result = self.json(f"/api/submission-details/{urlpart(sid)}")
+        data = result.get("data") if isinstance(result, dict) and result.get("status") == "success" else None
+        info = data.get("other_details") if isinstance(data, dict) else None
+        if isinstance(info, dict):
+            owner = info.get("submissionOwnerHandle")
+            date = info.get("submissionDate")
+            if (str(info.get("submissionId")) == sid and info.get("problemCode") == problem
+                    and isinstance(owner, str) and owner.casefold() == self.handle.casefold()
+                    and type(date) is int and 10**12 <= date < 10**13):
+                return info
+        self.warn_once("submission-info", "could not verify original timestamp from CodeChef submission details")
+        return None
+
     @staticmethod
-    def metric(cell, scales):
-        if cell is not None:
-            match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([A-Za-z]+)", cell.get_text(" ", strip=True))
-            if match and match[2].lower() in scales:
-                return float(match[1]) * scales[match[2].lower()]
+    def metric(text, scales):
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([A-Za-z]+)", text)
+        if match and match[2].lower() in scales:
+            return float(match[1]) * scales[match[2].lower()]
         return None
 
     @staticmethod

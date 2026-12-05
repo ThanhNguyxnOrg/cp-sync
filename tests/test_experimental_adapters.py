@@ -315,6 +315,39 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(language(item.language)[1], "java")
         self.assertFalse(adapter.http.responses)
 
+    def test_codechef_relative_recent_activity_uses_verified_submission_date(self):
+        base = "https://www.codechef.com"
+        headers = {"Cookie": "session=fixture"}
+        route = "/practice/course/cpp/PCPP01/problems/INSTNOODLE"
+
+        def row(sid):
+            return f"""<tr><td title="21 min ago"><i class="fa-clock-o"></i></td>
+                <td><a href="{route}">INSTNOODLE</a></td><td><img alt="accepted"></td>
+                <td>C++</td><td><a href="/viewsolution/{sid}">View</a></td></tr>"""
+
+        def detail(sid, owner):
+            return request(base + f"/api/submission-details/{sid}", headers=headers), {
+                "status": "success", "data": {"other_details": {
+                    "submissionId": sid, "submissionOwnerHandle": owner, "problemCode": "INSTNOODLE",
+                    "submissionDate": 1796486413000, "submissionTime": "0.00", "submissionMemory": "3.7M",
+                }},
+            }
+
+        adapter = self.adapter("codechef", [
+            (base + "/users/alice", "<section class='problems-solved'></section>"),
+            (base + "/recent/user", {"max_page": 1, "content": """
+            <table><thead><tr><th>Time</th><th>Problem</th><th>Result</th><th>Lang</th><th>Solution</th></tr></thead>
+            """ + f"<tbody>{row('21')}{row('20')}</tbody></table>"}),
+            detail("21", "ALICE"),
+            detail("20", "bob"),
+        ])
+        item, = adapter.list_submissions()
+        self.assertEqual(item.submission_id, "21")
+        self.assertEqual(item.submitted_at.isoformat(), "2026-12-05T16:00:13+00:00")
+        self.assertEqual((item.problem_url, item.contest_id), (base + route, "PCPP01"))
+        self.assertEqual((item.runtime, item.memory), (0, 3.7))
+        self.assertFalse(adapter.http.responses)
+
     def test_access_errors_defer_history_for_each_adapter(self):
         for judge, path in [
             ("kattis", "/login"), ("timus", "/status.aspx"),
