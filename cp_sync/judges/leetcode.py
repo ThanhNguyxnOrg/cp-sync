@@ -26,6 +26,7 @@ def statement_markdown(content):
 
 class LeetCode(Adapter):
     base_url = "https://leetcode.com"
+    index_batch_size = 40
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
@@ -95,6 +96,26 @@ class LeetCode(Adapter):
             question_id = (question or {}).get("questionId")
             self.problem_indices[slug] = str(question_id).zfill(4) if question_id else ""
         return self.problem_indices[slug]
+
+    def prefetch_problem_indices(self, submissions):
+        slugs = list(dict.fromkeys(item.problem_id for item in submissions if item.problem_id not in self.problem_indices))
+        for offset in range(0, len(slugs), self.index_batch_size):
+            batch = slugs[offset:offset + self.index_batch_size]
+            variables = {f"slug{i}": slug for i, slug in enumerate(batch)}
+            names = ", ".join(f"${name}: String!" for name in variables)
+            fields = " ".join(f"q{i}: question(titleSlug: ${name}) {{ questionId }}"
+                              for i, name in enumerate(variables))
+            try:
+                result = self.graphql(f"query ({names}) {{ {fields} }}", **variables)
+            except SyncError:
+                self.warn_once("batch-index", "batched problem ID lookup unavailable; falling back to individual lookups")
+                return
+            for i, slug in enumerate(batch):
+                if f"q{i}" in result:
+                    question = result[f"q{i}"]
+                    if question is None or isinstance(question, dict):
+                        question_id = (question or {}).get("questionId")
+                        self.problem_indices[slug] = str(question_id).zfill(4) if question_id else ""
 
     def details(self, submission):
         try:

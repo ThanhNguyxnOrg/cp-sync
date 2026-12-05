@@ -3,6 +3,7 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -252,6 +253,28 @@ class AdaptersTest(unittest.TestCase):
         adapter.http.responses = [(metadata, {"data": {"question": {"questionId": "1"}}})]
         self.assertEqual(adapter.problem_index(item), "0001")
         self.assertEqual(adapter.problem_index(item), "0001")
+        self.assertFalse(adapter.http.responses)
+
+    def test_leetcode_batches_unique_legacy_problem_ids_and_falls_back_only_when_needed(self):
+        adapter = self.leetcode()
+        item, = list(adapter.list_submissions())
+        adapter.index_batch_size = 2
+        other, last = (replace(item, problem_id=slug) for slug in ("add-two-numbers", "longest-substring"))
+        graphql = "https://leetcode.com/graphql/"
+
+        def batch(url, kwargs):
+            self.assertEqual(url, graphql)
+            self.assertEqual(kwargs["json"]["variables"], {"slug0": "two-sum", "slug1": "add-two-numbers"})
+            self.assertIn("q1: question(titleSlug: $slug1) { questionId }", kwargs["json"]["query"])
+            self.assertNotIn("submissionDetails", kwargs["json"]["query"])
+
+        adapter.http.responses = [
+            (batch, {"data": {"q0": {"questionId": "1"}, "q1": {"questionId": "2"}}}),
+            (graphql, {"errors": [{"message": "fixture rejection"}]}),
+            (graphql, {"data": {"question": {"questionId": "3"}}}),
+        ]
+        adapter.prefetch_problem_indices([item, item, other, last])
+        self.assertEqual([adapter.problem_index(record) for record in (item, other, last)], ["0001", "0002", "0003"])
         self.assertFalse(adapter.http.responses)
 
     def test_codeforces_uses_signed_sources_and_defers_active_contests(self):
@@ -587,6 +610,25 @@ class AdaptersTest(unittest.TestCase):
         self.assertIn("submission 22 detail unavailable (HTTP 429); will retry next run", log.getvalue())
         self.assertIn("pausing remaining detail requests", log.getvalue())
         self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_reports_scope_and_unavailable_source_reasons_without_exposing_details(self):
+        base = "https://www.hackerrank.com/rest/contests/master/challenges/strings/submissions/"
+        adapter = self.adapter("hackerrank", [
+            (base + "1", {"model": {"contest_slug": "unconfigured-contest", "code": "do not archive"}}),
+            (base + "2", {"model": {"company": {"name": "confidential"}, "code": "do not archive"}}),
+            (base + "3", {"model": {"is_custom": True, "code": "do not archive"}}),
+            (base + "4", HTTPError("www.hackerrank.com", 403)),
+            (base + "5", {"model": {"id": 5}}),
+        ])
+        with redirect_stdout(io.StringIO()) as log:
+            for sid in ("1", "2", "3", "4"):
+                self.assertIsNone(adapter.detail("master", "strings", sid, "accepted"))
+            self.assertIsNone(adapter.code(adapter.detail("master", "strings", "5", "accepted")))
+        self.assertFalse(adapter.http.responses)
+        for reason in ("contest mismatch", "company assessment", "custom assessment", "HTTP 403", "did not include source"):
+            self.assertIn(reason, log.getvalue())
+        for detail in ("unconfigured-contest", "confidential", "do not archive"):
+            self.assertNotIn(detail, log.getvalue())
 
     def test_hackerrank_bounds_both_scans_of_growing_history(self):
         base = "/rest/contests/master/submissions"
