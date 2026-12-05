@@ -21,6 +21,8 @@ class ImportOnceTests(unittest.TestCase):
         self.remote.parent.mkdir()
         self.local = root / "local"
         self.gh_log = root / "pr.json"
+        self.sync_log = root / "sync.jsonl"
+        self.tool = root / "cp-sync"
         commands = root / "commands"
         commands.mkdir()
         self.env = os.environ | {
@@ -28,6 +30,7 @@ class ImportOnceTests(unittest.TestCase):
             "GIT_COMMITTER_NAME": "Archive Owner", "GIT_COMMITTER_EMAIL": "owner@example.invalid",
             "GIT_TERMINAL_PROMPT": "0", "LOCALAPPDATA": str(root),
             "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}", "GH_TEST_LOG": str(self.gh_log),
+            "SYNC_TEST_LOG": str(self.sync_log),
         }
         self.git("init", "--bare", "-b", "main", str(self.remote))
         self.git("clone", str(self.remote), str(self.local))
@@ -46,7 +49,14 @@ Path(os.environ["GH_TEST_LOG"]).write_text(json.dumps(args))
 """)
         python = root / "cp-sync" / "venv" / "Scripts" / "python.exe"
         python.parent.mkdir(parents=True)
-        self.executable(python, """import os, subprocess, sys
+        self.executable(python, """import json, os, subprocess, sys
+if sys.argv[1] == "-m":
+    args = sys.argv[2:]
+    if args[0] == "cp_sync":
+        args = [args[0], os.path.basename(args[2]), "--dry-run" in args,
+                os.environ.get("DMOJ_TOKEN") == "fixture-token"]
+    with open(os.environ["SYNC_TEST_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\\n")
 if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
     submitted = "2025-05-04T18:00:00+00:00"
     subprocess.run(["git", "commit", "--allow-empty", "-m", "Archived submission"], check=True,
@@ -62,12 +72,15 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
         return subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def run_import(self, *, auth_exit=0, no_push=False):
+    def run_import(self, *, auth_exit=0, no_push=False, handles=("-SpojHandle", "alice"), token=None):
+        env = self.env | {"GH_TEST_AUTH_EXIT": str(auth_exit)}
+        if token is not None:
+            env["DMOJ_TOKEN"] = token
         result = subprocess.run([
             PWSH, "-NoProfile", "-File", str(SCRIPT), "-Archive", "owner/archive",
-            "-Directory", str(self.local), "-SpojHandle", "alice", "-AuthorName", "Archive Owner",
+            "-Directory", str(self.local), *handles, "-AuthorName", "Archive Owner",
             "-AuthorEmail", "owner@example.invalid", *(["-NoPush"] if no_push else []),
-        ], env=self.env | {"GH_TEST_AUTH_EXIT": str(auth_exit)}, input="y\ny\n",
+        ], env=env, input="y\ny\n",
             capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         branch = self.git("branch", "--show-current", cwd=self.local)
@@ -97,3 +110,34 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
                          "main")
         self.assertIn(f"git push -u origin {branch}", stdout)
         self.assertFalse(self.gh_log.exists())
+
+    def test_dmoj_only_uses_token_for_preview_and_archive_without_browser(self):
+        branch, stdout = self.run_import(handles=("-DmojHandle", "alice"), token="fixture-token")
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertEqual([call for call in calls if call[0] != "pip"], [
+            ["cp_sync", "import-dmoj.yml", True, True],
+            ["cp_sync", "import-dmoj.yml", False, True],
+        ])
+        config = (self.tool / "import-dmoj.yml").read_text()
+        self.assertIn("statement_image_limit: 0", config)
+        self.assertIn("  dmoj:\n    handle: 'alice'\n    mode: best", config)
+        self.assertNotIn("browser_", config)
+        self.assertNotIn("fixture-token", config + stdout)
+        self.assertEqual(json.loads(self.gh_log.read_text())[:-1], [
+            "pr", "create", "--repo", "owner/archive", "--base", "main", "--head", branch,
+            "--title", "Import competitive programming submissions", "--body",
+        ])
+
+    def test_dmoj_runs_alongside_browser_judges(self):
+        self.run_import(
+            no_push=True, handles=("-SpojHandle", "alice", "-VnojHandle", "bob", "-DmojHandle", "chris"),
+            token="fixture-token",
+        )
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertEqual([call[-1] for call in calls if call[0] == "cp_sync.browser"], [
+            "https://www.spoj.com/login/", "https://oj.vnoi.info/accounts/login/",
+        ])
+        self.assertEqual([call[1:3] for call in calls if call[0] == "cp_sync"], [
+            ["import-spoj.yml", True], ["import-vnoj.yml", True], ["import-dmoj.yml", True],
+            ["import-spoj.yml", False], ["import-vnoj.yml", False], ["import-dmoj.yml", False],
+        ])

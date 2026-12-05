@@ -62,7 +62,7 @@ If preview finds no submissions, check that the handle variable is set, that you
 
 ## CLI
 
-To import SPOJ or VNOJ once from Windows, use the [PowerShell import script](docs/judges.md#windows-one-time-import-for-spoj-and-vnoj). It previews first, then creates local commits and, if you confirm, opens a pull request from a new import branch. Use `-NoPush` to keep the commits local. No Actions workflow or runner is needed.
+To import SPOJ, VNOJ, or DMOJ once from Windows, use the [PowerShell import script](docs/judges.md#windows-one-time-import). It previews first, then creates local commits and, if you confirm, opens a pull request from a new import branch. Use `-NoPush` to keep the commits local. No Actions workflow or runner is needed.
 
 The same package works outside Actions on Python 3.11+ with Git:
 
