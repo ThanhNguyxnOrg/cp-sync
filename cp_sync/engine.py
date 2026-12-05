@@ -7,6 +7,7 @@ from string import Formatter
 
 from .judges import ADAPTERS
 from .model import SyncError, language, number, timestamp
+from .presentation import render_statement, solution_text
 
 LEETCODE_TEMPLATE = "platforms/leetcode/{problem_index}-{problem_slug}/{file}"
 CODEFORCES_TEMPLATE = "platforms/codeforces/contests/{contest_folder}/{problem_folder}/{file}"
@@ -45,7 +46,7 @@ def file_fields(submission, judge):
     if judge.mode == "all-accepted":
         fields["file"] = f"{fields['submission_id']}.{fields['ext']}"
     else:
-        stem = f"solution-{fields['lang']}" if judge.mode == "latest-per-language" else "solution"
+        stem = f"solution-{fields['lang']}" if judge.mode == "latest-per-language" and judge.name != "leetcode" else "solution"
         fields["file"] = f"{stem}.{fields['ext']}"
     return fields
 
@@ -58,7 +59,10 @@ def solution_path(fields, judge):
             "codeforces": CODEFORCES_TEMPLATE,
             "hackerrank": HACKERRANK_TEMPLATE,
         }.get(judge.name, DEFAULT_TEMPLATE)
-    return Path(render(template, fields)).as_posix()
+    path = Path(render(template, fields))
+    if fields["verdict"] != "accepted":
+        path = path.with_name(f"{path.stem}-{fields['verdict']}{path.suffix}")
+    return path.as_posix()
 
 
 def rank(submission, mode):
@@ -80,26 +84,31 @@ def group(submission, mode):
         parts.insert(0, submission.contest_id)
     if mode == "latest-per-language":
         parts.append(language(submission.language)[0])
+    if submission.verdict != "accepted":
+        parts.append(submission.verdict)
     return json.dumps(parts, separators=(",", ":"))
 
 
 def select(submissions, judge, entries, existing_ids):
     groups = {}
     filters = {value.casefold() for value in judge.languages}
+    start = 1 if judge.mode == "best" else 0
     for item in submissions:
+        if not judge.allows_verdict(item.verdict) or (judge.mode == "best" and item.verdict != "accepted"):
+            continue
         lang, ext = language(item.language)
         if filters and not filters.intersection((lang, ext, item.language.casefold())):
             continue
         if judge.since and item.submitted_at < judge.since:
             continue
         slot = group(item, judge.mode)
-        quality = rank(item, judge.mode)
+        quality = rank(item, judge.mode)[start:]
         current = entries.get(slot)
-        if current and quality <= current["rank"]:
+        if current and quality <= current["rank"][start:]:
             continue
         if judge.mode == "all-accepted" and item.submission_id in existing_ids:
             continue
-        if slot not in groups or quality > rank(groups[slot], judge.mode):
+        if slot not in groups or quality > rank(groups[slot], judge.mode)[start:]:
             groups[slot] = item
     return sorted(groups.items(), key=lambda pair: rank(pair[1], "latest"))
 
@@ -189,6 +198,7 @@ def run(git, config, *, dry_run=False, adapters=None):
             pending.append((item, slot, judge, adapter, entries, cutoff))
     pending.sort(key=lambda event: rank(event[0], "latest"))
     counts = Counter()
+    statements = {}
     writes = 0
     for item, slot, judge, adapter, entries, cutoff in pending:
         if judge.max_submissions and counts[judge.name] >= judge.max_submissions:
@@ -208,12 +218,12 @@ def run(git, config, *, dry_run=False, adapters=None):
         old = git.path(current["path"]) if current else None
         if solution in (state_path, stats):
             raise SyncError("solution path overlaps a state or stats file")
-        allow_legacy = cutoff and relative in tracked and old is None
+        allow_legacy = cutoff and relative in tracked and old is None and item.verdict == "accepted"
         if allow_legacy and item.submitted_at <= cutoff:
             continue
         if solution.exists() and solution != old and not allow_legacy:
-            if judge.mode == "all-accepted" and item.code and (
-                solution.read_text(encoding="utf-8").rstrip("\n") == item.code.rstrip("\n")
+            if judge.mode == "all-accepted" and item.code and solution.read_text(encoding="utf-8").rstrip("\n") in (
+                item.code.rstrip("\n"), solution_text(item, judge.solution_header).rstrip("\n"),
             ):
                 continue
             raise SyncError(f"refusing to overwrite an existing archive path: {relative}")
@@ -232,7 +242,17 @@ def run(git, config, *, dry_run=False, adapters=None):
         print(f"{'Would archive' if dry_run else 'Archiving'} {relative}")
         if dry_run:
             continue
-        text = adapter.statement(item) if statement and not statement.exists() else None
+        text = None
+        if statement and not statement.exists():
+            key = (adapter, item.problem_url)
+            if key not in statements:
+                try:
+                    statements[key] = item.statement or adapter.statement(item)
+                except SyncError as error:
+                    print(f"WARNING: {judge.name}: problem statement unavailable ({error}); archiving source only")
+                    statements[key] = None
+            if statements[key]:
+                text = render_statement(item, statements[key])
         paths = {relative, config.state_file}
         if old and old != solution and old.exists():
             if old in (state_path, stats):
@@ -240,13 +260,13 @@ def run(git, config, *, dry_run=False, adapters=None):
             old.unlink()
             paths.add(current["path"])
         if statement and text:
-            write(statement, text.rstrip() + "\n")
+            write(statement, text)
             paths.add(statement.relative_to(git.root).as_posix())
         entries[slot] = {
             "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
             "judge": judge.name,
         }
-        write(solution, item.code.rstrip("\n") + "\n")
+        write(solution, solution_text(item, judge.solution_header))
         write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
         if stats:
             write_stats(stats, state)

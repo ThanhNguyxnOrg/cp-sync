@@ -1,18 +1,79 @@
 name: Competitive Programming Sync
-description: Archive accepted judge submissions with their original timestamps and configurable Git commits.
+description: Archive judge submissions with their original timestamps and configurable Git commits.
 branding:
   icon: git-commit
   color: blue
 inputs:
   config:
-    description: Path to the YAML configuration, relative to the checked-out workspace.
-    default: cp-sync.yml
+    description: Optional YAML path relative to the workspace. An existing cp-sync.yml is used if omitted.
   dry-run:
     description: Fetch and preview submissions without writing or pushing commits.
     default: 'false'
   push:
     description: Push new commits to the checked-out branch on origin.
     default: 'true'
+  mode:
+    description: Optional override for all configured judges. Use all-accepted, latest, latest-per-language, or best.
+  path-template:
+    description: Optional workspace-relative solution path template override for all configured judges.
+  verdicts:
+    description: Optional verdict override. Use accepted, all, or a comma-separated list such as accepted,wrong_answer.
+  statements:
+    description: Write problem statements as README.md when available (true by default; false to disable).
+  solution-header:
+    description: Add a metadata comment to supported solution languages (false by default).
+  leetcode-handle:
+    description: LeetCode username. Leave unset to use YAML settings or skip the judge.
+  leetcode-session:
+    description: LeetCode LEETCODE_SESSION cookie value.
+  leetcode-csrf-token:
+    description: LeetCode csrftoken cookie value.
+  codeforces-handle:
+    description: Codeforces handle (includes Gym). Leave unset to use YAML settings or skip the judge.
+  codeforces-api-key:
+    description: Codeforces API key.
+  codeforces-api-secret:
+    description: Codeforces API secret.
+  atcoder-handle:
+    description: AtCoder user ID. Leave unset to use YAML settings or skip the judge.
+  hackerrank-handle:
+    description: HackerRank community username. Leave unset to use YAML settings or skip the judge.
+  hackerrank-cookie:
+    description: HackerRank community session cookie.
+  dmoj-handle:
+    description: DMOJ username. Leave unset to use YAML settings or skip the judge.
+  dmoj-cookie:
+    description: DMOJ Cookie header value.
+  vnoj-handle:
+    description: VNOJ username. Leave unset to use YAML settings or skip the judge.
+  vnoj-cookie:
+    description: VNOJ Cookie header value.
+  cses-handle:
+    description: CSES account name or numeric user ID. Leave unset to use YAML settings or skip the judge.
+  cses-cookie:
+    description: CSES Cookie header value.
+  aizu-handle:
+    description: Aizu Online Judge user ID. Leave unset to use YAML settings or skip the judge.
+  library-checker-handle:
+    description: Library Checker username. Leave unset to use YAML settings or skip the judge.
+  yukicoder-handle:
+    description: Numeric yukicoder user ID. Leave unset to use YAML settings or skip the judge.
+  kattis-handle:
+    description: Open Kattis username from .kattisrc. Leave unset to use YAML settings or skip the judge.
+  kattis-token:
+    description: Open Kattis token from .kattisrc.
+  timus-handle:
+    description: Numeric Timus JUDGE_ID. Leave unset to use YAML settings or skip the judge.
+  timus-password:
+    description: Timus account password.
+  spoj-handle:
+    description: SPOJ username. Leave unset to use YAML settings or skip the judge.
+  spoj-password:
+    description: SPOJ account password.
+  codechef-handle:
+    description: CodeChef username. Leave unset to use YAML settings or skip the judge.
+  codechef-cookie:
+    description: CodeChef Cookie header value.
 runs:
   using: composite
   steps:
@@ -25,13 +86,47 @@ runs:
         CP_SYNC_CONFIG: ${{ inputs.config }}
         CP_SYNC_DRY_RUN: ${{ inputs.dry-run }}
         CP_SYNC_PUSH: ${{ inputs.push }}
+        CP_SYNC_INPUT_MODE: ${{ inputs.mode }}
+        CP_SYNC_INPUT_PATH_TEMPLATE: ${{ inputs.path-template }}
+        CP_SYNC_INPUT_VERDICTS: ${{ inputs.verdicts }}
+        CP_SYNC_INPUT_STATEMENTS: ${{ inputs.statements }}
+        CP_SYNC_INPUT_SOLUTION_HEADER: ${{ inputs.solution-header }}
+        CP_SYNC_INPUT_LEETCODE_HANDLE: ${{ inputs.leetcode-handle }}
+        CP_SYNC_INPUT_LEETCODE_SESSION: ${{ inputs.leetcode-session }}
+        CP_SYNC_INPUT_LEETCODE_CSRF_TOKEN: ${{ inputs.leetcode-csrf-token }}
+        CP_SYNC_INPUT_CODEFORCES_HANDLE: ${{ inputs.codeforces-handle }}
+        CP_SYNC_INPUT_CODEFORCES_API_KEY: ${{ inputs.codeforces-api-key }}
+        CP_SYNC_INPUT_CODEFORCES_API_SECRET: ${{ inputs.codeforces-api-secret }}
+        CP_SYNC_INPUT_ATCODER_HANDLE: ${{ inputs.atcoder-handle }}
+        CP_SYNC_INPUT_HACKERRANK_HANDLE: ${{ inputs.hackerrank-handle }}
+        CP_SYNC_INPUT_HACKERRANK_COOKIE: ${{ inputs.hackerrank-cookie }}
+        CP_SYNC_INPUT_DMOJ_HANDLE: ${{ inputs.dmoj-handle }}
+        CP_SYNC_INPUT_DMOJ_COOKIE: ${{ inputs.dmoj-cookie }}
+        CP_SYNC_INPUT_VNOJ_HANDLE: ${{ inputs.vnoj-handle }}
+        CP_SYNC_INPUT_VNOJ_COOKIE: ${{ inputs.vnoj-cookie }}
+        CP_SYNC_INPUT_CSES_HANDLE: ${{ inputs.cses-handle }}
+        CP_SYNC_INPUT_CSES_COOKIE: ${{ inputs.cses-cookie }}
+        CP_SYNC_INPUT_AIZU_HANDLE: ${{ inputs.aizu-handle }}
+        CP_SYNC_INPUT_LIBRARY_CHECKER_HANDLE: ${{ inputs.library-checker-handle }}
+        CP_SYNC_INPUT_YUKICODER_HANDLE: ${{ inputs.yukicoder-handle }}
+        CP_SYNC_INPUT_KATTIS_HANDLE: ${{ inputs.kattis-handle }}
+        CP_SYNC_INPUT_KATTIS_TOKEN: ${{ inputs.kattis-token }}
+        CP_SYNC_INPUT_TIMUS_HANDLE: ${{ inputs.timus-handle }}
+        CP_SYNC_INPUT_TIMUS_PASSWORD: ${{ inputs.timus-password }}
+        CP_SYNC_INPUT_SPOJ_HANDLE: ${{ inputs.spoj-handle }}
+        CP_SYNC_INPUT_SPOJ_PASSWORD: ${{ inputs.spoj-password }}
+        CP_SYNC_INPUT_CODECHEF_HANDLE: ${{ inputs.codechef-handle }}
+        CP_SYNC_INPUT_CODECHEF_COOKIE: ${{ inputs.codechef-cookie }}
       run: |
         set -euo pipefail
         venv="$(mktemp -d "$RUNNER_TEMP/cp-sync.XXXXXX")"
         trap 'rm -rf "$venv"' EXIT
         python -m venv "$venv"
         "$venv/bin/python" -m pip install "$GITHUB_ACTION_PATH"
-        args=(--config "$CP_SYNC_CONFIG" --workspace "$GITHUB_WORKSPACE")
+        args=(--action-inputs --workspace "$GITHUB_WORKSPACE")
+        if [[ -n "$CP_SYNC_CONFIG" ]]; then
+          args+=(--config "$CP_SYNC_CONFIG")
+        fi
         case "$CP_SYNC_DRY_RUN" in
           true) args+=(--dry-run) ;;
           false) ;;

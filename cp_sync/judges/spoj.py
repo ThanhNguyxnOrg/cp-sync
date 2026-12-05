@@ -2,7 +2,7 @@ import re
 from urllib.parse import urlsplit
 
 from ..http import HTTPError
-from ..model import Submission, number, urlpart
+from ..model import Submission, normalize_verdict, number, urlpart
 from .experimental import ExperimentalWebAdapter, Unavailable
 
 
@@ -53,7 +53,8 @@ class SPOJ(ExperimentalWebAdapter):
                     continue
                 if not (date and result and lang):
                     raise Unavailable("SPOJ status columns changed")
-                if result.get_text(" ", strip=True).casefold() not in ("accepted", "ac"):
+                verdict = normalize_verdict(result.get_text(" ", strip=True))
+                if not self.config.allows_verdict(verdict):
                     continue
                 when = self.original_time(date, ("%Y-%m-%d %H:%M:%S",))
                 if when:
@@ -62,6 +63,7 @@ class SPOJ(ExperimentalWebAdapter):
                         self.config.name, sid, problem["href"].split("/")[2], problem.get_text(" ", strip=True),
                         when, lang.get_text(" ", strip=True), f"{self.base}/files/src/{sid}/",
                         self.base + problem["href"], runtime=number(runtime.get_text(strip=True)) if runtime else None,
+                        verdict=verdict,
                     )
             url = self.next_page(page, url, path)
 
@@ -72,3 +74,8 @@ class SPOJ(ExperimentalWebAdapter):
             if error.blocked_by or error.status != 404:
                 raise
             return self.download(f"{self.base}/files/src/save/{urlpart(submission.submission_id)}")
+
+    def statement(self, submission):
+        return self.read_statement(submission.problem_url, "#problem-body, .problem-body", metadata={
+            "Limits": "#problem-meta", "Tags": ".problem-tags",
+        })

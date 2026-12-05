@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 from ..http import HTTPError
-from ..model import Submission, SyncError, number, timestamp, urlpart
+from ..model import Submission, SyncError, normalize_verdict, number, timestamp, urlpart
 from .base import Adapter
 
 
@@ -13,11 +13,11 @@ def affirmative(item):
     return str(item).strip().casefold() in {"1", "true", "yes"}
 
 
-def accepted(item):
-    verdict = value(item, "status", "verdict", "result")
-    return str(verdict).casefold() == "accepted" and (
-        item.get("solved") is None or affirmative(item["solved"])
-    )
+def submission_verdict(item):
+    verdict = normalize_verdict(value(item, "status", "verdict", "result"))
+    if verdict == "accepted" and item.get("solved") is not None and not affirmative(item["solved"]):
+        return "partial"
+    return verdict
 
 
 def safe_scope(item, contest):
@@ -98,13 +98,14 @@ class HackerRank(Adapter):
                 if str(value(item, "hacker_id", "hackerId", "user_id")) != str(self.owner):
                     continue
                 owned += 1
-                if not safe_scope(item, contest) or not accepted(item):
+                verdict = submission_verdict(item)
+                if not safe_scope(item, contest) or not self.config.allows_verdict(verdict):
                     continue
                 challenge = item.get("challenge") or {}
                 slug = value(challenge, "slug", "challenge_slug") or item.get("challenge_slug")
                 sid = value(item, "id", "submission_id", "submissionId")
                 if not slug or not str(sid).isdigit():
-                    print("hackerrank: skipping an accepted record without a challenge slug or ID")
+                    print("hackerrank: skipping a submission without a challenge slug or ID")
                     continue
                 name = value(challenge, "name", "title") or slug
                 base = f"/contests/{urlpart(contest)}" if contest != "master" else ""
@@ -113,7 +114,7 @@ class HackerRank(Adapter):
                 lang = value(item, "language", "lang")
                 date = self.date(item)
                 if not date or not lang:
-                    detail = self.detail(contest, slug, str(sid))
+                    detail = self.detail(contest, slug, str(sid), verdict)
                     date = date or self.date(detail or {})
                     lang = lang or value(detail or {}, "language", "lang")
                     code = self.code(detail or {})
@@ -125,7 +126,7 @@ class HackerRank(Adapter):
                 yield Submission(
                     self.config.name, str(sid), slug, name, date, lang, self.base + f"/submissions/code/{sid}",
                     problem_url, contest_id=contest, code=code, score=number(item.get("score")),
-                    runtime=number(item.get("runtime")), memory=number(item.get("memory")),
+                    runtime=number(item.get("runtime")), memory=number(item.get("memory")), verdict=verdict,
                 )
             if records and not owned:
                 raise SyncError(f"hackerrank: no submission in {contest} matched the configured account")
@@ -144,7 +145,7 @@ class HackerRank(Adapter):
                 pass
         return None
 
-    def detail(self, contest, slug, sid):
+    def detail(self, contest, slug, sid, expected_verdict):
         path = f"/contests/{urlpart(contest)}/challenges/{urlpart(slug)}/submissions"
         referer = path.removeprefix("/contests/master") if contest == "master" else path
         try:
@@ -158,7 +159,8 @@ class HackerRank(Adapter):
         verdict = value(item, "status", "verdict", "result")
         if ((owner is not None and str(owner) != str(self.owner))
                 or (detail_id is not None and str(detail_id) != sid)
-                or not safe_scope(item, contest) or (verdict is not None and not accepted(item))):
+                or not safe_scope(item, contest)
+                or (verdict is not None and submission_verdict(item) != expected_verdict)):
             raise SyncError(f"hackerrank: unexpected detail for submission {sid}")
         return item
 
@@ -170,5 +172,10 @@ class HackerRank(Adapter):
     def details(self, submission):
         if submission.code:
             return submission
-        item = self.detail(submission.contest_id, submission.problem_id, submission.submission_id)
+        item = self.detail(submission.contest_id, submission.problem_id, submission.submission_id, submission.verdict)
         return replace(submission, code=self.code(item or {}))
+
+    def statement(self, submission):
+        return self.read_statement(submission.problem_url + "/problem",
+                                   ".challenge_problem_statement, .challenge-body-html",
+                                   headers=self.headers)

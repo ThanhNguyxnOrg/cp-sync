@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from .model import SyncError, timestamp
+from .model import SyncError, normalize_verdict, timestamp
 
 JUDGES = (
     "leetcode", "codeforces", "atcoder", "hackerrank", "dmoj", "vnoj", "cses",
@@ -13,6 +13,19 @@ JUDGES = (
 )
 MODES = ("best", "latest", "all-accepted", "latest-per-language")
 DEFAULT_MESSAGE = "[{judge}] {problem_name} ({submission_id})"
+ACTION_CREDENTIALS = {
+    "leetcode": {"session": "session", "csrf": "csrf-token"},
+    "codeforces": {"api_key": "api-key", "api_secret": "api-secret"},
+    "hackerrank": {"cookie": "cookie"},
+    "dmoj": {"cookie": "cookie"},
+    "vnoj": {"cookie": "cookie"},
+    "cses": {"cookie": "cookie"},
+    "kattis": {"token": "token"},
+    "timus": {"password": "password"},
+    "spoj": {"password": "password"},
+    "codechef": {"cookie": "cookie"},
+}
+ACTION_TIMEZONES = {"timus": "Asia/Yekaterinburg", "codechef": "Asia/Kolkata"}
 
 
 def keys(data, allowed, label):
@@ -35,13 +48,22 @@ class JudgeConfig:
     max_submissions: int = 0
     path_template: str = ""
     commit_message: str = DEFAULT_MESSAGE
-    write_statement: bool = False
+    write_statement: bool = True
+    solution_header: bool = False
     base_url: str = ""
     credentials: dict[str, str] = field(default_factory=dict)
     contests: list[str] = field(default_factory=list)
     timezone: str = "UTC"
     legacy_commit_prefix: str = ""
     public_only: bool = False
+    verdicts: tuple[str, ...] = ("accepted",)
+
+    def allows_verdict(self, verdict):
+        return bool(verdict) and ("all" in self.verdicts or verdict in self.verdicts)
+
+    @property
+    def accepted_only(self):
+        return self.verdicts == ("accepted",)
 
     def secret(self, key, default, optional=False):
         name = self.credentials.get(key, default)
@@ -63,26 +85,74 @@ class Config:
     dry_run: bool = False
 
 
-def load(path: Path):
+def action_env(name):
+    return "CP_SYNC_INPUT_" + name.upper().replace("-", "_")
+
+
+def merge_action_inputs(judge_map):
+    overrides = {
+        field: value for field in ("mode", "path_template", "verdicts")
+        if (value := os.environ.get(action_env(field), "").strip())
+    }
+    for name, target in (("statements", "write_statement"), ("solution_header", "solution_header")):
+        value = os.environ.get(action_env(name), "").strip()
+        if value:
+            if value not in ("true", "false"):
+                raise SyncError(f"{name.replace('_', '-')} must be true or false")
+            overrides[target] = value == "true"
+    for name in JUDGES:
+        handle = os.environ.get(action_env(f"{name}-handle"), "").strip()
+        if name not in judge_map:
+            if not handle:
+                continue
+            judge_map[name] = {"timezone": ACTION_TIMEZONES[name]} if name in ACTION_TIMEZONES else {}
+        options = judge_map[name]
+        keys(options, JudgeConfig.__dataclass_fields__.keys() - {"name"}, name)
+        if handle:
+            options.update(handle=handle, enabled=True)
+            options.pop("handle_env", None)
+        credentials = {
+            key: variable for key, suffix in ACTION_CREDENTIALS.get(name, {}).items()
+            if os.environ.get(variable := action_env(f"{name}-{suffix}"))
+        }
+        if credentials:
+            current = options.get("credentials", {})
+            if not isinstance(current, dict):
+                raise SyncError(f"{name}.credentials must map keys to environment variable names")
+            options["credentials"] = current | credentials
+        options.update(overrides)
+
+
+def load(path: Path | None, *, action_inputs=False):
+    source = path or Path("cp-sync.yml")
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        if path is not None or not action_inputs:
+            raise SyncError("unable to read YAML configuration") from error
+        raw = {}
     except (OSError, yaml.YAMLError) as error:
         raise SyncError("unable to read YAML configuration") from error
+    if raw is None:
+        raw = {}
     keys(raw, set(Config.__dataclass_fields__) | {"defaults"}, "config")
     defaults = raw.pop("defaults", {})
     keys(
         defaults,
-        {"mode", "languages", "since", "max_submissions", "path_template",
-         "commit_message", "write_statement"},
+        {"mode", "languages", "since", "max_submissions", "path_template", "verdicts",
+         "commit_message", "write_statement", "solution_header"},
         "defaults",
     )
     judge_map = raw.pop("judges", {})
     keys(judge_map, JUDGES, "judges")
+    if action_inputs:
+        merge_action_inputs(judge_map)
     judges = []
     for name, options in judge_map.items():
         keys(options, JudgeConfig.__dataclass_fields__.keys() - {"name"}, name)
-        judge = JudgeConfig(name, **(defaults | options))
-        for field_name in ("enabled", "write_statement", "public_only"):
+        baseline = {"mode": "latest-per-language"} if name == "leetcode" else {}
+        judge = JudgeConfig(name, **(baseline | defaults | options))
+        for field_name in ("enabled", "write_statement", "solution_header", "public_only"):
             if type(getattr(judge, field_name)) is not bool:
                 raise SyncError(f"{name}.{field_name} must be a boolean")
         if not judge.enabled:
@@ -107,6 +177,13 @@ def load(path: Path):
             raise SyncError("legacy_commit_prefix requires leetcode in a latest mode")
         if judge.mode not in MODES:
             raise SyncError(f"{name}.mode must be one of {', '.join(MODES)}")
+        verdicts = judge.verdicts.split(",") if isinstance(judge.verdicts, str) else judge.verdicts
+        if (not isinstance(verdicts, (list, tuple)) or not verdicts
+                or any(not isinstance(value, str) or not normalize_verdict(value) for value in verdicts)):
+            raise SyncError(f"{name}.verdicts must be all or a nonempty list of verdict names")
+        judge.verdicts = tuple(dict.fromkeys(normalize_verdict(value) for value in verdicts))
+        if "all" in judge.verdicts and len(judge.verdicts) > 1:
+            raise SyncError(f"{name}.verdicts: use all by itself")
         if type(judge.max_submissions) is not int or judge.max_submissions < 0:
             raise SyncError(f"{name}.max_submissions must be a nonnegative integer")
         for field_name in ("languages", "contests"):
@@ -125,6 +202,8 @@ def load(path: Path):
                 raise SyncError(f"{name}.since must be an ISO date or Unix timestamp") from error
         judges.append(judge)
     if not judges:
+        if action_inputs:
+            raise SyncError("set at least one judge handle input or configure an enabled judge in YAML")
         raise SyncError("configure at least one enabled judge")
     config = Config(judges, **raw)
     if type(config.dry_run) is not bool:

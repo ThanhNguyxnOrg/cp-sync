@@ -1,5 +1,5 @@
 from ..http import HTTPError
-from ..model import Submission, SyncError, timestamp, urlpart
+from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from .base import Adapter
 
 INDEX = "https://kenkoooo.com/atcoder"
@@ -24,7 +24,8 @@ class AtCoder(Adapter):
                     continue
                 seen.add(sid)
                 date = timestamp(item["epoch_second"])
-                if item["result"] != "AC" or (self.config.since and date < self.config.since):
+                verdict = normalize_verdict(item["result"])
+                if not self.config.allows_verdict(verdict) or (self.config.since and date < self.config.since):
                     continue
                 contest = item["contest_id"]
                 problem = item["problem_id"]
@@ -32,7 +33,7 @@ class AtCoder(Adapter):
                 yield Submission(
                     self.config.name, sid, problem, names.get(problem, problem), date, item["language"],
                     f"{base}/submissions/{urlpart(sid)}", f"{base}/tasks/{urlpart(problem)}",
-                    contest_id=contest, runtime=item.get("execution_time"),
+                    contest_id=contest, runtime=item.get("execution_time"), verdict=verdict,
                 )
             if len(batch) < 500:
                 return
@@ -60,4 +61,6 @@ class AtCoder(Adapter):
         return node.get_text() if node else None
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, "#task-statement .lang-en, #task-statement")
+        return self.read_statement(submission.problem_url, "#task-statement", metadata={
+            "Limits": '#main-container p:-soup-contains("Time Limit:")',
+        })

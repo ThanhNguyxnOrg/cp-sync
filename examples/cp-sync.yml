@@ -1,52 +1,13 @@
+# Optional advanced configuration. The example workflow supplies handles and credentials.
 defaults:
   mode: all-accepted
   max_submissions: 100
 
-judges:
-  atcoder:
-    handle: your-atcoder-handle
-  codeforces:
-    enabled: false
-    handle: your-codeforces-handle
-  leetcode:
-    enabled: false
-    handle: your-leetcode-handle
-    mode: best
-  hackerrank:
-    enabled: false
-    handle: your-hackerrank-handle
-  dmoj:
-    enabled: false
-    handle: your-dmoj-handle
-  vnoj:
-    enabled: false
-    handle: your-vnoj-handle
-  cses:
-    enabled: false
-    handle: your-cses-handle
-  aizu:
-    enabled: false
-    handle: your-aizu-user-id
-  library-checker:
-    enabled: false
-    handle: your-library-checker-username
-  yukicoder:
-    enabled: false
-    handle: "12345"
-  kattis:
-    enabled: false
-    handle: your-kattis-username
-  timus:
-    enabled: false
-    handle: "123456"
-    timezone: Asia/Yekaterinburg
-  spoj:
-    enabled: false
-    handle: your-spoj-username
-  codechef:
-    enabled: false
-    handle: your-codechef-username
-    timezone: Asia/Kolkata
+# To override a judge's defaults, add it here and set its repository handle variable.
+# judges:
+#   leetcode:
+#     mode: latest-per-language
+#     write_statement: true
 
-# Enable this to insert a managed stats section into an existing or new README.
+# For standalone CLI use, also set a handle (or handle_env) under each judge you use.
 # stats_readme: README.md

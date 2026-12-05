@@ -1,7 +1,7 @@
 import re
 from urllib.parse import urlsplit
 
-from ..model import Submission, urlpart
+from ..model import Submission, normalize_verdict, urlpart
 from .experimental import ExperimentalWebAdapter, Unavailable
 
 
@@ -31,7 +31,7 @@ class CodeChef(ExperimentalWebAdapter):
             raise Unavailable("CodeChef account-scoped status links changed")
         seen_ids = set()
         for path, problem in targets.items():
-            url = self.base + path + "?status=15"
+            url = self.base + path + ("?status=15" if self.config.accepted_only else "")
             seen_urls = set()
             while url:
                 if url in seen_urls:
@@ -56,8 +56,9 @@ class CodeChef(ExperimentalWebAdapter):
                     cells = row.find_all("td", recursive=False)
                     if not cells or lang_idx >= len(cells):
                         raise Unavailable("CodeChef status columns changed")
-                    verdict = cells[status_idx] if status_idx is not None and status_idx < len(cells) else row
-                    if not self.accepted(verdict):
+                    result = cells[status_idx] if status_idx is not None and status_idx < len(cells) else row
+                    verdict = self.verdict(result, has_column=result is not row)
+                    if not self.config.allows_verdict(verdict):
                         continue
                     date = row.select_one("td:has(time), td[data-timestamp], td.submission-time, td.date")
                     if not date and time_idx is not None and time_idx < len(cells):
@@ -71,21 +72,25 @@ class CodeChef(ExperimentalWebAdapter):
                         yield Submission(
                             self.config.name, sid, problem, problem, when, cells[lang_idx].get_text(" ", strip=True),
                             self.base + detail["href"], f"{self.base}/problems/{urlpart(problem)}",
+                            verdict=verdict,
                         )
                 url = self.next_page(page, url, path)
 
     @staticmethod
-    def accepted(cell):
-        verdict = cell.get_text(" ", strip=True).casefold()
-        if verdict in ("accepted", "ac", "full ac"):
-            return True
-        return any(
-            node.get("src") == "/misc/tick-icon.gif"
-            or any(node.get(key, "").strip().casefold() in ("accepted", "ac", "full ac", "correct answer")
-                   for key in ("title", "alt"))
-            for node in [cell, *cell.select("img, [title], [alt]")]
-        )
+    def verdict(cell, *, has_column):
+        for node in [cell, *cell.select("img, [title], [alt]")]:
+            if node.get("src") == "/misc/tick-icon.gif":
+                return "accepted"
+            for attr in ("alt", "title"):
+                value = normalize_verdict(node.get(attr))
+                if value and (has_column or value in ("accepted", "correct_answer")):
+                    return "accepted" if value == "correct_answer" else value
+        return normalize_verdict(cell.get_text(" ", strip=True)) if has_column else ""
 
     def public_source(self, submission):
         return self.download(f"{self.base}/viewplaintext/{urlpart(submission.submission_id)}",
                              html_selector="pre")
+
+    def statement(self, submission):
+        return self.read_statement(submission.problem_url, "#problem-statement, .problem-statement",
+                                   headers=self.headers)

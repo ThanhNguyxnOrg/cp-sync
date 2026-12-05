@@ -1,7 +1,7 @@
 import re
 from urllib.parse import urlsplit
 
-from ..model import Submission, number, urlpart
+from ..model import Submission, normalize_verdict, number, urlpart
 from .experimental import ExperimentalWebAdapter, Unavailable
 
 
@@ -21,7 +21,10 @@ class Kattis(ExperimentalWebAdapter):
         seen = set()
         url = f"{self.base}/users/{urlpart(self.handle)}"
         while True:
-            page = self.page(url, params={"tab": "submissions", "page": page_index, "status": "AC"})
+            params = {"tab": "submissions", "page": page_index}
+            if self.config.accepted_only:
+                params["status"] = "AC"
+            page = self.page(url, params=params)
             table = page.select_one("#submissions-tab table, table.table2.double-rows")
             if not table:
                 raise Unavailable("submission table not found; confirm the account and website layout")
@@ -41,8 +44,10 @@ class Kattis(ExperimentalWebAdapter):
                 ids.append(sid)
                 if not problem or len(cells) < 7:
                     raise Unavailable("submission columns changed")
-                verdict = row.select_one(".accepted")
-                if not verdict and not re.match(r"^accepted\b", cells[4].get_text(" ", strip=True), re.I):
+                status = cells[4].get_text(" ", strip=True)
+                verdict = ("accepted" if row.select_one(".accepted") or re.match(r"^accepted\b", status, re.I)
+                           else normalize_verdict(status))
+                if not self.config.allows_verdict(verdict):
                     continue
                 when = self.original_time(cells[1], ("%Y-%m-%d %H:%M", "%b %d, %Y %H:%M:%S"))
                 if when:
@@ -51,6 +56,7 @@ class Kattis(ExperimentalWebAdapter):
                         when, cells[6].get_text(" ", strip=True),
                         f"{self.base}/submissions/{sid}", self.base + problem["href"],
                         runtime=number(cells[5].get_text(strip=True).removesuffix("s").strip()),
+                        verdict=verdict,
                     )
             if not ids:
                 raise Unavailable("no submission IDs found in a nonempty page")
@@ -73,3 +79,8 @@ class Kattis(ExperimentalWebAdapter):
                            "can be archived")
             return None
         return self.download(urls.pop())
+
+    def statement(self, submission):
+        return self.read_statement(submission.problem_url, ".problembody", metadata={
+            "Limits": ".problem-summary", "Difficulty": ".difficulty_number",
+        })

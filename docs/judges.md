@@ -2,6 +2,29 @@
 
 Use your **own account** and a session you already have. Copy values in the browser's developer tools directly into **Settings → Secrets and variables → Actions → New repository secret**. Do not paste them into a terminal command, a chat, or version control. Keep credentials limited to the HTTPS judge origin, and refresh an expired session in your browser. The tool does not log raw HTTP responses or secret values.
 
+## Repository variables and secrets
+
+With the [copy-paste workflow](../examples/sync.yml), add a repository **variable** for each handle and repository **secrets** only for judges you enable. Leave unused names unset; no separate YAML file is required.
+
+| Judge (YAML key) | Repository variable and where to find its value | Repository secrets and where to get them |
+| --- | --- | --- |
+| LeetCode (`leetcode`) | `LEETCODE_HANDLE`: your profile username | `LEETCODE_SESSION`, `LEETCODE_CSRF_TOKEN`: [browser cookies](#leetcode) |
+| Codeforces, including Gym (`codeforces`) | `CF_HANDLE`: your profile handle | `CF_API_KEY`, `CF_API_SECRET`: [Codeforces API settings](#codeforces) |
+| AtCoder (`atcoder`) | `ATCODER_HANDLE`: your [AtCoder user ID](#atcoder) | None |
+| HackerRank (`hackerrank`) | `HR_USERNAME`: your community username | `HR_COOKIE`: [community session cookie](#hackerrank-experimental) |
+| DMOJ (`dmoj`) | `DMOJ_HANDLE`: your DMOJ username | `DMOJ_COOKIE`: [DMOJ Cookie header value](#dmoj-and-vnoj-vnoj-experimental) |
+| VNOJ (`vnoj`) | `VNOJ_HANDLE`: your VNOJ username | `VNOJ_COOKIE`: [VNOJ Cookie header value](#dmoj-and-vnoj-vnoj-experimental) |
+| CSES (`cses`) | `CSES_HANDLE`: the [account name or numeric user ID](#cses-experimental) shown by CSES | `CSES_COOKIE`: [CSES Cookie header value](#cses-experimental) |
+| Aizu Online Judge (`aizu`) | `AIZU_HANDLE`: your [Aizu user ID](#aizu-online-judge) | None |
+| Library Checker (`library-checker`) | `LIBRARY_CHECKER_HANDLE`: your [Library Checker username](#library-checker) | None |
+| yukicoder (`yukicoder`) | `YUKICODER_HANDLE`: the [numeric ID in your profile URL](#yukicoder-experimental) | None |
+| Kattis (`kattis`) | `KATTIS_HANDLE`: the username in [your `.kattisrc`](#kattis-experimental) | `KATTIS_TOKEN`: token from the same file |
+| Timus (`timus`) | `TIMUS_HANDLE`: your numeric [JUDGE_ID](#timus-experimental) | `TIMUS_PASSWORD`: your Timus account password |
+| SPOJ (`spoj`) | `SPOJ_HANDLE`: your [SPOJ username](#spoj-experimental) | `SPOJ_PASSWORD`: your SPOJ account password |
+| CodeChef (`codechef`) | `CODECHEF_HANDLE`: your [CodeChef username](#codechef-experimental) | `CODECHEF_COOKIE`: [CodeChef Cookie header value](#codechef-experimental) |
+
+## Credential keys for advanced YAML and CLI use
+
 | Judge | Credential keys → default environment variables | History and source |
 | --- | --- | --- |
 | LeetCode | `session` → `LEETCODE_SESSION`; `csrf` → `LEETCODE_CSRF_TOKEN` | Authenticated GraphQL, listing via `submissionList`, code via `submissionDetails`. |
@@ -78,7 +101,7 @@ Use `library-checker` and set `handle` to your exact username on [Library Checke
 
 Use `yukicoder` and set `handle` to the quoted numeric ID from your `/users/<id>` profile URL, not your display name. The adapter reads your [public submissions listing](https://yukicoder.me/submissions), paginates the `submitter` filter, and downloads source only from the judge's public raw source route. This uses website markup rather than the [documented API](https://yukicoder.me/wiki/api), so markup changes can require an adapter update. Unless a timestamp contains an explicit offset, it is interpreted as Japan Standard Time. Result visibility can vary by submission.
 
-Aizu, Library Checker, and yukicoder do not download problem statements. For these adapters, an authentication/access error or persistent rate limit on history defers the whole judge rather than using partial history. A challenge or persistent rate limit on source defers remaining source requests for that judge; an individual unavailable source remains pending.
+For Aizu, Library Checker and yukicoder, an authentication/access error or persistent rate limit on history defers the whole judge rather than using partial history. A challenge or persistent rate limit on source defers remaining source requests for that judge; an individual unavailable source remains pending. Aizu's public English description can be missing for some tasks. Library Checker reads the same [versioned statement as the frontend](https://github.com/yosupo06/library-checker-frontend), and yukicoder uses the statement displayed on the task page.
 
 ### Kattis (experimental)
 
@@ -96,7 +119,9 @@ Set `handle` to your SPOJ username and put the site password in `SPOJ_PASSWORD`.
 
 Sign in at [CodeChef](https://www.codechef.com/), open one of your accepted submissions, and copy the Cookie header **value** for the same origin to `CODECHEF_COOKIE`. Set `handle` to your username. The adapter follows account-scoped status links in the solved-problems section, reads accepted rows with original timestamps, and requests `viewplaintext` for those IDs. It follows the [community history scraper](https://github.com/th3c0d3br34ker/submissions-scraper-selenium) and [CodeSync plaintext source flow](https://github.com/rithikg24/CodeSync). Only submissions reachable from the rendered profile links are covered; the adapter does not infer dates from solved summaries. Refresh the session if the site denies access.
 
-For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. These adapters do not download problem statements.
+For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. Problem statements are best effort: access controls or markup changes on these sites can prevent copying them.
+
+The `verdicts` filter applies only to completed submissions exposed by the judge's history and source routes. In particular, CodeChef covers only problems linked by its profile, CSES only results linked by its task pages, and public judges may hide the source of failed attempts.
 
 ## Other judges assessed
 

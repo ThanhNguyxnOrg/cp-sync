@@ -3,7 +3,7 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
-from ..model import Submission, SyncError, number, timestamp, urlpart
+from ..model import Submission, SyncError, normalize_verdict, number, timestamp, urlpart
 from .base import PublicArchiveAdapter, unique_pages
 
 
@@ -16,9 +16,12 @@ class Yukicoder(PublicArchiveAdapter):
         page_number = 1
         check = unique_pages()
         while True:
+            params = {"submitter": self.handle, "page": page_number}
+            if self.config.accepted_only:
+                params["status"] = "AC"
             page = self.page(
                 self.base + "/submissions",
-                params={"submitter": self.handle, "status": "AC", "page": page_number},
+                params=params,
             )
             table = page.select_one("table.submissions-table")
             if table is None:
@@ -28,8 +31,10 @@ class Yukicoder(PublicArchiveAdapter):
                 check([{"id": self.cell(row, ".col-id")} for row in rows])
             for row in rows:
                 owner = row.select_one("td.col-user a[href]")
+                status = row.select_one("td.col-status .badge") or row.select_one("td.col-status")
+                verdict = normalize_verdict(status.get_text(" ", strip=True) if status else "")
                 if (not owner or owner.get("href") != f"/users/{self.handle}"
-                        or self.cell(row, ".col-status").split()[:1] != ["AC"]):
+                        or not self.config.allows_verdict(verdict)):
                     continue
                 problem_link = row.select_one("td.col-problem a[href]")
                 href = problem_link["href"] if problem_link else ""
@@ -47,7 +52,7 @@ class Yukicoder(PublicArchiveAdapter):
                     self.config.name, sid, problem, problem_link.get_text(" ", strip=True), date,
                     self.cell(row, ".col-lang"), f"{self.base}/submissions/{urlpart(sid)}",
                     self.base + href, score=self.cell_number(row, ".col-score"),
-                    runtime=self.cell_number(row, ".col-runtime"),
+                    runtime=self.cell_number(row, ".col-runtime"), verdict=verdict,
                 )
             if not any(
                 parts.path == "/submissions"
@@ -73,3 +78,8 @@ class Yukicoder(PublicArchiveAdapter):
             "GET", f"{self.base}/submissions/{urlpart(submission.submission_id)}/source",
         )
         return response.text if response.headers.get("Content-Type", "").startswith("text/plain") else None
+
+    def statement(self, submission):
+        return self.read_statement(submission.problem_url, "#content:has(h4.shadow)", metadata={
+            "Limits and difficulty": ".problem-header-main > div:first-child",
+        })

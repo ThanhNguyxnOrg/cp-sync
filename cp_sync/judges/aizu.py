@@ -1,6 +1,12 @@
 from ..model import Submission, SyncError, timestamp, urlpart
 from .base import PublicArchiveAdapter, unique_pages
 
+VERDICTS = {
+    0: "compilation_error", 1: "wrong_answer", 2: "time_limit_exceeded",
+    3: "memory_limit_exceeded", 4: "accepted", 6: "output_limit_exceeded",
+    7: "runtime_error", 8: "presentation_error",
+}
+
 
 class Aizu(PublicArchiveAdapter):
     base_url = "https://onlinejudge.u-aizu.ac.jp"
@@ -20,7 +26,8 @@ class Aizu(PublicArchiveAdapter):
                 return
             check([{"id": item["judgeId"]} for item in batch])
             for item in batch:
-                if item["status"] != 4 or item["userId"].casefold() != self.handle.casefold():
+                verdict = VERDICTS.get(item["status"], "")
+                if not self.config.allows_verdict(verdict) or item["userId"].casefold() != self.handle.casefold():
                     continue
                 sid = str(item["judgeId"])
                 problem = item["problemId"]
@@ -33,6 +40,7 @@ class Aizu(PublicArchiveAdapter):
                     f"{self.base}/solutions/{urlpart(sid)}",
                     f"{self.base}/problems/{urlpart(problem)}",
                     score=item.get("score"), runtime=item.get("cpuTime"), memory=item.get("memory"),
+                    verdict=verdict,
                 )
             if len(batch) < self.page_size:
                 return
@@ -46,3 +54,7 @@ class Aizu(PublicArchiveAdapter):
                 or review.get("problemId") != submission.problem_id):
             return None
         return review.get("sourceCode")
+
+    def statement(self, submission):
+        url = f"{self.base}/resources/descriptions/en/{urlpart(submission.problem_id)}.html"
+        return self.read_statement(url, "h1", fragment=True)

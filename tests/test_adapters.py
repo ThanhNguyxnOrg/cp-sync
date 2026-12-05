@@ -206,11 +206,13 @@ class AdaptersTest(unittest.TestCase):
                 {"id": "012", "title": "Two Sum", "titleSlug": "two-sum", "lang": "cpp",
                  "timestamp": "1700000002", "statusDisplay": "Accepted", "runtime": "2 ms",
                  "memory": "5.4 MB"},
-                {"id": "011", "timestamp": "1700000001", "statusDisplay": "Wrong Answer"},
+                {"id": "011", "title": "Two Sum", "titleSlug": "two-sum", "lang": "cpp",
+                 "timestamp": "1700000001", "statusDisplay": "Wrong Answer"},
             ]}}}),
             (graphql, {"data": {"submissionList": {"hasNext": False, "submissions": []}}}),
             (graphql, {"data": {"submissionDetails": {"code": "return 2;", "question": {"questionId": "1"}}}}),
-            (graphql, {"data": {"question": {"content": "<p>Description</p>"}}}),
+            (graphql, {"data": {"question": {"content": "<p>Description</p>", "difficulty": "Easy",
+                                            "topicTags": [{"name": "Array"}]}}}),
         ])
 
     def test_leetcode_auth_list_source_and_statement(self):
@@ -219,8 +221,16 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual((item.problem_id, item.runtime, item.memory), ("two-sum", 2.0, 5.4))
         item = adapter.details(item)
         self.assertEqual((item.problem_index, item.code), ("0001", "return 2;"))
-        self.assertEqual(adapter.statement(item), "<p>Description</p>")
+        statement = adapter.statement(item)
+        self.assertEqual(statement.body, "<p>Description</p>")
+        self.assertEqual(statement.metadata, {"Difficulty": "Easy", "Tags": "Array"})
         self.assertFalse(adapter.http.responses)
+
+    def test_leetcode_returns_selected_non_accepted_verdicts(self):
+        adapter = self.leetcode()
+        adapter.config.verdicts = ("wrong_answer",)
+        item, = adapter.list_submissions()
+        self.assertEqual((item.submission_id, item.verdict), ("011", "wrong_answer"))
 
     def test_leetcode_rejects_another_account_before_listing(self):
         with self.assertRaisesRegex(SyncError, "configured handle"):

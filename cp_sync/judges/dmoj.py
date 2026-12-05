@@ -1,5 +1,5 @@
 from ..http import HTTPError
-from ..model import Submission, SyncError, timestamp, urlpart
+from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from .base import Adapter, unique_pages
 
 
@@ -31,8 +31,11 @@ class DMOJ(Adapter):
         page = 1
         check = unique_pages()
         while True:
+            params = {"user": self.handle, "page": page}
+            if self.config.accepted_only:
+                params["result"] = "AC"
             data = self.json(
-                "/api/v2/submissions", params={"user": self.handle, "page": page, "result": "AC"}
+                "/api/v2/submissions", params=params
             )["data"]
             if data["page_index"] != page:
                 raise SyncError(f"{self.config.name}: upstream returned the wrong page")
@@ -40,7 +43,8 @@ class DMOJ(Adapter):
             if batch or data["has_more"]:
                 check(batch)
             for item in batch:
-                if item["result"] != "AC" or item["user"].casefold() != self.handle.casefold():
+                verdict = normalize_verdict(item["result"])
+                if not self.config.allows_verdict(verdict) or item["user"].casefold() != self.handle.casefold():
                     continue
                 problem = item["problem"]
                 sid = str(item["id"])
@@ -51,7 +55,7 @@ class DMOJ(Adapter):
                 yield Submission(
                     self.config.name, sid, problem, problem, date, item["language"],
                     f"{self.base}/submission/{urlpart(sid)}", f"{self.base}/problem/{urlpart(problem)}",
-                    contest_id=contest, runtime=item.get("time"), memory=item.get("memory"),
+                    contest_id=contest, runtime=item.get("time"), memory=item.get("memory"), verdict=verdict,
                 )
             if not data["has_more"]:
                 return

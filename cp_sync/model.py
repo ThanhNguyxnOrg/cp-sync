@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -27,6 +27,30 @@ def slug(value):
 
 def urlpart(value):
     return quote(str(value), safe="")
+
+
+VERDICT_ALIASES = {
+    "ac": "accepted", "ok": "accepted", "full_ac": "accepted",
+    "wa": "wrong_answer", "wrong": "wrong_answer",
+    "ce": "compilation_error", "compile_error": "compilation_error",
+    "compilation_failed": "compilation_error", "ie": "internal_error",
+    "tle": "time_limit_exceeded", "tl": "time_limit_exceeded", "time_limit": "time_limit_exceeded",
+    "mle": "memory_limit_exceeded", "ml": "memory_limit_exceeded", "memory_limit": "memory_limit_exceeded",
+    "ole": "output_limit_exceeded", "ol": "output_limit_exceeded", "output_limit": "output_limit_exceeded",
+    "re": "runtime_error", "rte": "runtime_error",
+    "pe": "presentation_error", "ps": "partial", "pc": "partial", "partial_score": "partial",
+}
+PENDING_VERDICTS = {
+    "", "none", "pending", "testing", "running", "judging", "queued", "waiting", "in_queue",
+    "in_progress", "wj", "wr", "w", "judging_in_progress", "in_judging", "received",
+}
+
+
+def normalize_verdict(value):
+    key = re.sub(r"[^a-z0-9]+", "_", str(value or "").casefold()).strip("_")
+    if key in PENDING_VERDICTS or key.startswith(("judging_", "running_", "testing_")):
+        return ""
+    return VERDICT_ALIASES.get(key, key)
 
 
 LANGUAGES = (
@@ -70,6 +94,12 @@ def language(value):
 
 
 @dataclass
+class ProblemStatement:
+    body: str
+    metadata: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
 class Submission:
     judge: str
     submission_id: str
@@ -87,6 +117,8 @@ class Submission:
     memory: float | None = None
     code: str | None = None
     statement: str | None = None
+    verdict: str = "accepted"
+    problem_metadata: dict[str, str] = field(default_factory=dict)
 
     def fields(self, mode, handle):
         lang, ext = language(self.language)
@@ -102,6 +134,7 @@ class Submission:
             "problem_url": self.problem_url, "date": self.submitted_at.date().isoformat(),
             "timestamp": self.submitted_at.isoformat(), "score": self.score,
             "runtime": self.runtime, "memory": self.memory,
+            "verdict": self.verdict,
         }
 
 

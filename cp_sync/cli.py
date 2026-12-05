@@ -10,13 +10,14 @@ from .model import SyncError
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Archive accepted judge submissions in Git")
-    parser.add_argument("--config", type=Path, default=Path("cp-sync.yml"))
+    parser.add_argument("--config", type=Path, help="path to YAML configuration (default: cp-sync.yml)")
+    parser.add_argument("--action-inputs", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--push", action="store_true", help="push new commits to origin")
     args = parser.parse_args(argv)
     try:
-        config = load(args.config)
+        config = load(args.config, action_inputs=args.action_inputs)
         git = Git(args.workspace)
         if args.push and not (args.dry_run or config.dry_run):
             git.run("symbolic-ref", "--short", "HEAD")

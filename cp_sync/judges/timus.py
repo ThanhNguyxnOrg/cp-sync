@@ -1,7 +1,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from ..model import Submission, number
+from ..model import Submission, normalize_verdict, number
 from .experimental import ExperimentalWebAdapter, Unavailable
 
 
@@ -25,7 +25,9 @@ class Timus(ExperimentalWebAdapter):
             for row in table.select("tr:has(td.id)"):
                 owner = row.select_one("td.coder a[href]")
                 problem = row.select_one("td.problem a[href]")
-                if not owner or not problem or not row.select_one("td.verdict_ac"):
+                result = row.select_one("td[class*='verdict']")
+                verdict = normalize_verdict(result.get_text(" ", strip=True) if result else "")
+                if not owner or not problem or not self.config.allows_verdict(verdict):
                     continue
                 owner_id = parse_qs(urlsplit(owner["href"]).query).get("id", [])
                 problem_id = parse_qs(urlsplit(problem["href"]).query).get("num", [""])[0]
@@ -44,7 +46,7 @@ class Timus(ExperimentalWebAdapter):
                         self.config.name, sid, problem_id, problem.get_text(" ", strip=True),
                         when, lang.get_text(" ", strip=True),
                         f"{self.base}/getsubmit.aspx?id={sid}", problem_url,
-                        runtime=number(runtime.get_text(strip=True)) if runtime else None,
+                        runtime=number(runtime.get_text(strip=True)) if runtime else None, verdict=verdict,
                     )
             cursor = None
             for anchor in page.select("a[href*='from=']"):
@@ -66,3 +68,8 @@ class Timus(ExperimentalWebAdapter):
         if code is None:
             self.warn_once("source-auth", "Timus did not return raw source; check the JUDGE_ID and password")
         return code
+
+    def statement(self, submission):
+        return self.read_statement(submission.problem_url, "#problem_text", metadata={
+            "Limits": ".problem_limits", "Tags": ".problem_tags",
+        }, params={"locale": "en"})

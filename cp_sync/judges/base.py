@@ -3,13 +3,14 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
 from ..http import HTTP, HTTPError
-from ..model import SyncError
+from ..model import ProblemStatement, SyncError
 
 
 class Adapter:
     base_url = ""
     interval = 1.1
     custom_origin = False
+    statements_paused = False
 
     def __init__(self, config, http=None):
         self.config = config
@@ -42,13 +43,21 @@ class Adapter:
             self.warnings.add(kind)
             print(f"WARNING: {self.config.name}: {message}")
 
-    def read_statement(self, url, selector, **kwargs):
+    def read_statement(self, url, selector, *, metadata=None, fragment=False, **kwargs):
+        if self.statements_paused:
+            return None
         try:
-            node = self.page(url, **kwargs).select_one(selector)
+            page = self.page(url, **kwargs)
+            node = page.select_one(selector)
             if node:
-                return str(node)
+                fields = {key: value.get_text(" ", strip=True) for key, css in (metadata or {}).items()
+                          if (value := page.select_one(css))}
+                return ProblemStatement(str(page) if fragment else str(node), fields)
         except HTTPError as error:
-            if error.status not in (302, 401, 403, 404):
+            if error.blocked_by or error.status == 429:
+                self.statements_paused = True
+                self.warn_once("statements", f"{error.blocked_by or error}; deferring remaining statement requests")
+            elif error.status not in (301, 302, 303, 307, 308, 401, 403, 404):
                 raise
         return None
 

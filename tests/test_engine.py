@@ -78,7 +78,8 @@ class EngineTests(unittest.TestCase):
             "1700000000 1700000000 Archive Test [dmoj] Problem (1)",
             "1700000600 1700000600 Archive Test [atcoder] Problem (2)",
         ])
-        self.assertEqual((self.work / "platforms/atcoder/problem/README.md").read_text(), "<p>Statement</p>\n")
+        self.assertEqual((self.work / "platforms/atcoder/problem/README.md").read_text(),
+                         "# Problem\n\n[Original problem](https://fixture.test/problem)\n\n<p>Statement</p>\n")
         self.assertIn("| dmoj | 1 |", (self.work / "README.md").read_text())
         self.assertEqual(self.execute(config, feeds), 0)
         self.assertEqual(self.git.run("status", "--porcelain"), "")
@@ -127,9 +128,11 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(main(args), 0)
         self.assertEqual(sorted(self.git.run("ls-files").splitlines()), [
             ".cp-sync/state.json",
+            "platforms/library-checker/problem/README.md",
             "platforms/library-checker/problem/solution-cpp.cpp",
             "platforms/library-checker/problem/solution-rust.rs",
             "solutions/aizu/problem/2023-11-14-solution.py",
+            "solutions/aizu/problem/README.md",
         ])
         self.assertEqual(self.git.run("log", "--format=%s", "HEAD~3..HEAD").splitlines(), [
             "[library-checker] Problem (5)", "[library-checker] Problem (6)", "[aizu] Problem (3)",
@@ -138,7 +141,7 @@ class EngineTests(unittest.TestCase):
     def test_best_replaces_managed_file_across_languages_only_with_a_better_result(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", mode="best")])
         original = record("atcoder", 1, 1700000000, runtime=40, memory=10)
-        slow = record("atcoder", 2, 1700000020, runtime=50, memory=1)
+        slow = record("atcoder", 2, 1700000020, score=100, runtime=50, memory=1)
         fast = record("atcoder", 3, 1699999999, language="Rust", runtime=10)
         self.assertEqual(self.execute(settings, {"atcoder": [slow, original]}), 1)
         self.assertTrue((self.work / "platforms/atcoder/problem/solution.cpp").is_file())
@@ -147,6 +150,43 @@ class EngineTests(unittest.TestCase):
         self.assertTrue((self.work / "platforms/atcoder/problem/solution.rs").is_file())
         self.assertEqual(self.git.run("log", "-1", "--format=%at %ct").strip(), "1699999999 1699999999")
         self.assertEqual(self.execute(settings, {"atcoder": [fast, slow, original]}), 0)
+
+    def test_latest_keeps_attempts_apart_and_writes_header_after_shebang(self):
+        config = Config([JudgeConfig("aizu", handle="alice", mode="latest", verdicts=("all",),
+                                    solution_header=True, write_statement=False,
+                                    path_template="archive/{problem_id}/main.{ext}")])
+        items = [
+            record("aizu", 1, 1700000001, language="Python", code="#!/bin/python3\n# coding: utf-8\nprint(1)"),
+            record("aizu", 2, 1700000002, language="Python", verdict="wrong_answer"),
+            record("aizu", 3, 1700000003, language="Python", verdict="wrong_answer"),
+        ]
+        feeds = {"aizu": items}
+        self.assertEqual(self.execute(config, feeds), 2)
+        folder = self.work / "archive/problem"
+        source = (folder / "main.py").read_text()
+        self.assertTrue(source.startswith("#!/bin/python3\n# coding: utf-8\n# Problem:"))
+        self.assertIn("# Verdict: accepted\n", source)
+        self.assertIn("# Submitted at: 2023-11-14T22:13:21+00:00\n", source)
+        self.assertIn("# Verdict: wrong_answer\n", (folder / "main-wrong_answer.py").read_text())
+        self.assertFalse((folder / "README.md").exists())
+        self.assertEqual(self.execute(config, feeds), 0)
+
+    def test_verdict_backfill_and_statement_failure_are_incremental(self):
+        judge = JudgeConfig("aizu", handle="alice")
+        config = Config([judge])
+        feeds = {"aizu": [record("aizu", 1, 1700000001),
+                          record("aizu", 2, 1700000002, verdict="wrong_answer"),
+                          record("aizu", 3, 1700000003, verdict="runtime_error")]}
+        with patch.object(FixtureAdapter, "statement", side_effect=SyncError("blocked")) as fetch:
+            self.assertEqual(self.execute(config, feeds), 1)
+            fetch.assert_called_once()
+            fetch.reset_mock()
+            judge.verdicts = ("all",)
+            self.assertEqual(self.execute(config, feeds), 2)
+            fetch.assert_called_once()
+        self.assertTrue((self.work / "platforms/aizu/problem/1.cpp").exists())
+        self.assertTrue((self.work / "platforms/aizu/problem/2-wrong_answer.cpp").exists())
+        self.assertTrue((self.work / "platforms/aizu/problem/3-runtime_error.cpp").exists())
 
     def test_initial_migration_keeps_existing_tracks_and_uses_legacy_leetcode_layout(self):
         paths = {

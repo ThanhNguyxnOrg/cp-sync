@@ -1,7 +1,15 @@
 from dataclasses import replace
 
 from ..http import HTTPError
-from ..model import Submission, SyncError, number, timestamp, urlpart
+from ..model import (
+    ProblemStatement,
+    Submission,
+    SyncError,
+    normalize_verdict,
+    number,
+    timestamp,
+    urlpart,
+)
 from .base import Adapter, unique_pages
 
 
@@ -42,7 +50,8 @@ class LeetCode(Adapter):
                 date = timestamp(item["timestamp"])
                 if self.config.since and date < self.config.since:
                     return
-                if item["statusDisplay"] != "Accepted":
+                verdict = normalize_verdict(item["statusDisplay"])
+                if not self.config.allows_verdict(verdict):
                     continue
                 problem = urlpart(item["titleSlug"])
                 sid = str(item["id"])
@@ -51,6 +60,7 @@ class LeetCode(Adapter):
                     f"{self.base}/submissions/detail/{urlpart(sid)}/", f"{self.base}/problems/{problem}/",
                     runtime=self.metric(item.get("runtime"), "ms"),
                     memory=self.metric(item.get("memory"), "MB"),
+                    verdict=verdict,
                 )
             if not page["hasNext"]:
                 return
@@ -79,13 +89,25 @@ class LeetCode(Adapter):
         )
 
     def statement(self, submission):
+        if self.statements_paused:
+            return None
         try:
             data = self.graphql(
-                "query ($slug: String!) { question(titleSlug: $slug) { content } }",
+                "query ($slug: String!) { question(titleSlug: $slug) { content difficulty topicTags { name } } }",
                 slug=submission.problem_id,
             )
         except HTTPError as error:
-            if error.status == 403:
+            if error.blocked_by or error.status == 429:
+                self.statements_paused = True
+                self.warn_once("statements", f"{error.blocked_by or error}; deferring remaining statement requests")
+                return None
+            if error.status in (401, 403, 404):
                 return None
             raise
-        return (data.get("question") or {}).get("content")
+        question = data.get("question") or {}
+        if not question.get("content"):
+            return None
+        return ProblemStatement(question["content"], {
+            "Difficulty": question.get("difficulty", ""),
+            "Tags": ", ".join(tag["name"] for tag in question.get("topicTags") or [] if tag.get("name")),
+        })

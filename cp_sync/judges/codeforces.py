@@ -4,7 +4,7 @@ import secrets
 import string
 import time
 
-from ..model import Submission, SyncError, timestamp, urlpart
+from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from .base import Adapter, unique_pages
 
 
@@ -45,7 +45,8 @@ class Codeforces(Adapter):
                 date = timestamp(item["creationTimeSeconds"])
                 if self.config.since and date < self.config.since:
                     return
-                if item.get("verdict") != "OK":
+                verdict = normalize_verdict(item.get("verdict"))
+                if not self.config.allows_verdict(verdict):
                     continue
                 problem = item["problem"]
                 contest_id = str(item.get("contestId") or problem.get("contestId") or "")
@@ -73,10 +74,17 @@ class Codeforces(Adapter):
                     contest_id=contest_id, contest_name=contest.get("name", f"Contest {contest_id}"),
                     problem_index=index, code=code, runtime=item.get("timeConsumedMillis"),
                     memory=item.get("memoryConsumedBytes"),
+                    verdict=verdict,
+                    problem_metadata={
+                        "Difficulty": str(problem.get("rating", "")),
+                        "Tags": ", ".join(problem.get("tags") or []),
+                    },
                 )
             if len(batch) < count:
                 return
             start += len(batch)
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, ".problem-statement")
+        return self.read_statement(submission.problem_url, ".problem-statement", metadata={
+            "Time limit": ".problem-statement .time-limit", "Memory limit": ".problem-statement .memory-limit",
+        })

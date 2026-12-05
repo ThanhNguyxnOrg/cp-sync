@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..model import Submission, SyncError, number, timestamp
+from ..model import Submission, SyncError, normalize_verdict, number, timestamp
 from .base import Adapter
 
 TASK = re.compile(r"^/problemset/task/(\d+)/?$")
@@ -42,7 +42,7 @@ class CSES(Adapter):
                 continue
             seen_tasks.add(match[1])
             mark = link.select_one(".task-score")
-            if mark and "full" not in mark.get("class", []):
+            if self.config.accepted_only and mark and "full" not in mark.get("class", []):
                 continue
             problem = self.account_page(path)
             name = link.get_text(strip=True)
@@ -53,7 +53,9 @@ class CSES(Adapter):
                     continue
                 seen_ids.add(match_result[1])
                 verdict = result.select_one(".task-score, .verdict")
-                if verdict and any(flag in verdict.get("class", []) for flag in ("zero", "partial")):
+                if self.config.accepted_only and verdict and any(
+                    flag in verdict.get("class", []) for flag in ("zero", "partial")
+                ):
                     continue
                 item = self.result(result_path, match_result[1], match[1], name, path)
                 if item and (not self.config.since or item.submitted_at >= self.config.since):
@@ -68,11 +70,12 @@ class CSES(Adapter):
             cells = row.find_all(["td", "th"], recursive=False)
             if len(cells) >= 2:
                 fields[cells[0].get_text(strip=True).rstrip(":").casefold()] = cells[1]
-        verdict = fields.get("verdict") or fields.get("result")
+        value = fields.get("verdict") or fields.get("result")
+        verdict = normalize_verdict(value.get_text(" ", strip=True) if value else "")
         code = page.select_one("pre.linenums")
         date = fields.get("submission time") or fields.get("time")
         lang = fields.get("language") or fields.get("programming language")
-        if verdict is None or verdict.get_text(strip=True).casefold() not in ("accepted", "ac"):
+        if not self.config.allows_verdict(verdict):
             return None
         if date is None or lang is None:
             raise SyncError(f"cses: submission {sid} lacks time or language")
@@ -92,7 +95,8 @@ class CSES(Adapter):
             self.base + path, self.base + problem_path,
             code=code.get_text() if code else None,
             runtime=number(elapsed.get_text(strip=True).removesuffix("s").strip()) if elapsed else None,
+            verdict=verdict,
         )
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, ".content")
+        return self.read_statement(submission.problem_url, ".content", metadata={"Limits": ".task-constraints"})
