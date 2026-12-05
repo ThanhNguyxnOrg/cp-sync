@@ -52,3 +52,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - remove verified superseded text answers ([aca86f7](https://github.com/ThanhNguyxnOrg/cp-sync/commit/aca86f7933f7a6e87daf5107ee4ccb915ff684c6))
 
+## [1.2.3] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- preserve Codeforces example line breaks ([9648f2d](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9648f2dffcdf2ccfbbbbb904eaa0592e89e58140))
+
