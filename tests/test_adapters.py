@@ -282,6 +282,24 @@ class AdaptersTest(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(language(label), expected)
 
+    def test_codeforces_statement_falls_back_to_correct_contest_problem(self):
+        base = "https://codeforces.com"
+        url = f"{base}/contest/2193/problem/G"
+        adapter = self.adapter("codeforces", [
+            (url, HTTPError("codeforces.com", 403, "Cloudflare challenge")),
+            (f"{base}/problemset/problem/2193/G", "<p>Missing</p>"),
+            (f"{base}/contest/2193/problems",
+             '<div class="problemindexholder" problemindex="F"><div class="problem-statement">'
+             '<p>Other problem</p></div></div><div class="problemindexholder" problemindex="G">'
+             '<div class="problem-statement"><div class="time-limit">2 seconds</div>'
+             '<p>Given $$$x$$$, use it.</p></div></div>'),
+        ], public_only=True)
+        statement = adapter.statement(SimpleNamespace(problem_url=url))
+        self.assertIn("Given $x$", statement.body)
+        self.assertNotIn("Other problem", statement.body)
+        self.assertEqual(statement.metadata, {"Time limit": "2 seconds"})
+        self.assertFalse(adapter.statements_paused)
+
     def leetcode(self, signed_in="alice"):
         graphql = "https://leetcode.com/graphql/"
 

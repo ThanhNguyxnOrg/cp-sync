@@ -1,0 +1,325 @@
+import json
+import re
+from collections import Counter, defaultdict
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+from .engine import (
+    JUDGE_ERRORS,
+    file_fields,
+    group,
+    rank,
+    read_checkpoint,
+    selection_rank,
+    warn_judge_failure,
+    write,
+)
+from .judges import ADAPTERS
+from .model import JudgeSyncError, language, timestamp, urlpart
+from .presentation import render_statement, solution_text
+
+SUBMISSION_FILE = re.compile(r"(?:solution-)?([0-9]+)(?:-[a-z_-]+)?")
+
+
+def scope(judge, adapter, mode):
+    return json.dumps([judge.name, adapter.base, judge.handle.casefold(), mode])
+
+
+def ordered_after(rows, cursor):
+    return sorted(rows, key=lambda row: (row <= cursor, row))
+
+
+def match_leetcode(git, adapter, path, records, cache, budget):
+    extension = path.suffix.lstrip(".")
+    src = git.path(path.as_posix()).read_text(encoding="utf-8").rstrip("\n")
+    by_content = []
+    complete = True
+    for item in records:
+        if language(item.language)[1] != extension:
+            continue
+        sid = item.submission_id
+        if sid not in cache:
+            if budget[0] == 0:
+                complete = False
+                break
+            budget[0] -= 1
+            try:
+                cache[sid] = adapter.details(item)
+            except JUDGE_ERRORS:
+                cache[sid] = None
+        detail = cache[sid]
+        if not detail or not detail.code:
+            complete = False
+        elif src in (detail.code.rstrip("\n"), solution_text(detail, True).rstrip("\n")):
+            by_content.append(detail)
+    if complete and len(by_content) == 1:
+        return by_content[0]
+    if complete and by_content:
+        date = git.run("log", "-1", "--format=%at", "--", path.as_posix()).strip()
+        exact = [item for item in by_content if date and item.submitted_at == timestamp(date)]
+        if len(exact) == 1:
+            return exact[0]
+    return None
+
+
+def checkpoint_row(item, path, mode):
+    return {"id": item.submission_id, "judge": item.judge, "path": path.as_posix(),
+            "problem_id": item.problem_id, "submitted_at": item.submitted_at.isoformat(),
+            "rank": rank(item, mode)}
+
+
+def migration_folders(git, judge, owned, tracked):
+    folders = defaultdict(list)
+    for relative in tracked:
+        path = Path(relative)
+        if (not path.suffix or path.name == "README.md" or len(path.parts) < 2
+                or (relative not in owned and
+                    (path.parts[:2] != ("platforms", judge.name)
+                     or not (SUBMISSION_FILE.fullmatch(path.stem) or path.stem == "solution"
+                             or path.stem.startswith("solution-"))))):
+            continue
+        if git.path(relative).is_file():
+            folders[path.parent].append(path)
+    return folders
+
+
+def resolve_folder(git, adapter, judge, paths, owned, records, by_slug, cache, budget):
+    found = {}
+    for path in sorted(paths):
+        ids = owned.get(path.as_posix(), ())
+        if len(ids) > 1:
+            continue
+        sid = next(iter(ids), None)
+        match = SUBMISSION_FILE.fullmatch(path.stem)
+        if not sid and match:
+            sid = match[1]
+        item = records.get(sid)
+        if not sid and judge.name == "leetcode" and len(paths) > 1:
+            folder_slug = path.parent.name
+            candidates = by_slug.get(folder_slug.partition("-")[2] or folder_slug, ())
+            item = match_leetcode(git, adapter, path, candidates, cache, budget)
+        if item:
+            found[path] = item
+    counts = Counter(item.submission_id for item in found.values())
+    return {path: item for path, item in found.items() if counts[item.submission_id] == 1}
+
+
+def moves_for_folder(git, judge, paths, found):
+    choices = [p for p, item in found.items() if item.verdict == "accepted"]
+    # Without proof for an existing file that could be the best accepted submission, don't replace it.
+    best = max(choices, key=lambda p: selection_rank(rank(found[p], "best"), "best"), default=None)
+    winner = best if len(found) == len(paths) else None
+    moves = {}
+    for path, item in found.items():
+        if winner is None and path == best and path.stem == "solution":
+            continue
+        stem = "solution" if path == winner else f"solution-{item.submission_id}"
+        ext = "txt" if path.suffix == ".txt" else file_fields(item, judge)["ext"]
+        target = path.with_name(f"{stem}.{ext}")
+        if path != target:
+            moves[path] = target
+    while moves:
+        targets = Counter(moves.values())
+        blocked = {old for old, target in moves.items()
+                   if targets[target] > 1 or (git.path(target.as_posix()).exists() and target not in moves)}
+        if not blocked:
+            break
+        if winner in blocked:
+            winner = None
+        for old in blocked:
+            del moves[old]
+    return winner, moves
+
+
+def apply_moves(git, moves):
+    if not moves:
+        return
+    sources, destinations = zip(*[(git.path(old.as_posix()), git.path(new.as_posix()))
+                                  for old, new in moves.items()])
+    with TemporaryDirectory(dir=git.root) as directory:
+        files = [Path(directory) / str(index) for index in range(len(sources))]
+        staged, placed = [], []
+        try:
+            for source, temporary in zip(sources, files):
+                source.rename(temporary)
+                staged.append((source, temporary))
+            for temporary, destination in zip(files, destinations):
+                temporary.rename(destination)
+                placed.append((temporary, destination))
+        except OSError:
+            for temporary, destination in reversed(placed):
+                destination.rename(temporary)
+            for source, temporary in reversed(staged):
+                temporary.rename(source)
+            raise
+
+
+def legacy_problem(folder, judge, adapter):
+    parts = folder.parts
+    if parts[:2] != ("platforms", judge.name):
+        return None
+    index, contest_id = "", ""
+    name = folder.name.partition("-")[2] or folder.name
+    if judge.name == "hackerrank" and len(parts) == 4:
+        contest_id, slug = parts[2:]
+        contest = "" if contest_id == "master" else f"/contests/{urlpart(contest_id)}"
+        route, name = f"{contest}/challenges/{urlpart(slug)}", slug
+    elif judge.name == "codeforces" and len(parts) == 5 and parts[2] == "contests":
+        contest_id = parts[3].partition("-")[0]
+        index = parts[4].partition("-")[0]
+        if not contest_id.isdigit():
+            return None
+        kind = "gym" if int(contest_id) >= 100000 else "contest"
+        route = f"/{kind}/{contest_id}/problem/{urlpart(index)}"
+    elif judge.name == "leetcode" and len(parts) == 3:
+        route = f"/problems/{urlpart(name)}/"
+    else:
+        return None
+    return SimpleNamespace(problem_name=name.replace("-", " ").title(), problem_url=adapter.base + route,
+                           problem_index=index, contest_id=contest_id, problem_metadata={}, statement=None)
+
+
+def reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run):
+    records = {item.submission_id: item for item in items}
+    by_slug = defaultdict(list)
+    for item in records.values():
+        for slug in {item.problem_id, file_fields(item, judge)["problem_slug"]}:
+            by_slug[slug].append(item)
+    archives = state["archives"]
+    owned = defaultdict(set)
+    for mode in ("best", "latest", "all-accepted", "best-per-language", "latest-per-language"):
+        for row in archives.get(scope(judge, adapter, mode), {}).values():
+            owned[row["path"]].add(row["id"])
+    folders = migration_folders(git, judge, owned, tracked)
+    changes = set()
+    moves = {}
+    statements = {}
+    cache = {}
+    budget = [config.migration_match_limit]
+    cursors = state.setdefault("migration", {})
+    key = scope(judge, adapter, "layout")
+    cursor = cursors.get(key, {})
+    remaining = 0
+    adopted = []
+    deferred = 0
+    for folder_name in ordered_after([p.as_posix() for p in folders], cursor.get("match", "")):
+        folder = Path(folder_name)
+        paths = folders[folder]
+        before = budget[0]
+        found = resolve_folder(git, adapter, judge, paths, owned, records, by_slug, cache, budget)
+        if before != budget[0]:
+            cursor["match"] = folder_name
+        winner, folder_moves = moves_for_folder(git, judge, paths, found)
+        moves.update(folder_moves)
+        if winner is None and found:
+            deferred += 1
+        for path in sorted(set(paths) - found.keys()):
+            print(f"{judge.name}: keeping unmatched solution {path.as_posix()}")
+            remaining += 1
+        for path, item in found.items():
+            target = folder_moves.get(path, path)
+            if target.stem == f"solution-{item.submission_id}" or path == winner:
+                adopted.append(("all-accepted", path, item))
+            if path == winner:
+                adopted.append(("best", path, item))
+        if judge.write_statement:
+            statement = folder / "README.md"
+            file = git.path(statement.as_posix())
+            if not file.exists() or (statement.as_posix() in refresh and
+                                     '<div class="challenge-body-html">' in file.read_text(encoding="utf-8")):
+                item = found.get(winner) or next(iter(found.values()), None) or legacy_problem(folder, judge, adapter)
+                if item:
+                    statements[statement.as_posix()] = item
+                else:
+                    print(f"{judge.name}: cannot identify problem for {statement.as_posix()}")
+    for rows in archives.values():
+        for row in rows.values():
+            if (old := Path(row["path"])) in moves:
+                row["path"] = moves[old].as_posix()
+    for mode, path, item in adopted:
+        entries = archives.setdefault(scope(judge, adapter, mode), {})
+        slot = group(item, mode)
+        target = moves.get(path, path)
+        current = entries.get(slot)
+        if not current or current["path"] == target.as_posix() or (
+                mode == "best" and Path(current["path"]).parent == path.parent
+                and (current["path"] in tracked or Path(current["path"]) in moves.values())):
+            entries[slot] = checkpoint_row(item, target, mode)
+    for old, new in moves.items():
+        changes.update((old.as_posix(), new.as_posix()))
+        print(f"{'Would move' if dry_run else 'Moving'} {old.as_posix()} -> {new.as_posix()}")
+    if not dry_run:
+        apply_moves(git, moves)
+    lookup_done = rendered = 0
+    readmes = ordered_after(statements, cursor.get("statement", ""))
+    for target in readmes[:config.migration_statement_limit]:
+        item = statements[target]
+        if getattr(adapter, "statements_paused", False):
+            break
+        lookup_done += 1
+        cursor["statement"] = target
+        try:
+            problem = item.statement or adapter.statement(item)
+            text = render_statement(item, problem) if problem else None
+        except JUDGE_ERRORS as error:
+            print(f"WARNING: {judge.name}: statement lookup failed for {target} ({type(error).__name__})")
+            text = None
+        if text:
+            rendered += 1
+            print(f"{'Would write' if dry_run else 'Writing'} {target}")
+            if dry_run and rendered == 1:
+                for line in text.splitlines()[:12]:
+                    print(f"  {line}")
+            if not dry_run:
+                write(git.path(target), text)
+            changes.add(target)
+        else:
+            print(f"{judge.name}: statement unavailable for {target}; will retry")
+    if cursor:
+        cursors[key] = cursor
+    print(f"{judge.name}: migration moves={len(moves)}, unmatched={remaining}, deferred folders={deferred}, "
+          f"statement candidates={len(readmes)}, statement attempts={lookup_done}, statements rendered={rendered}, "
+          f"LeetCode content lookups={config.migration_match_limit - budget[0]}")
+    return changes
+
+
+def migrate_archive(git, config, *, dry_run=False, adapters=None):
+    dry_run = dry_run or config.dry_run
+    if not dry_run:
+        git.require_clean()
+    checkpoint = git.path(config.state_file)
+    state, restore = read_checkpoint(git, checkpoint)
+    before = json.dumps(state, sort_keys=True)
+    tracked = set(git.run("ls-files", "-z").rstrip("\0").split("\0")) - {config.state_file, config.stats_readme}
+    refresh = set()
+    if config.migration_refresh_from:
+        paths = git.run("diff", "--name-only", "--diff-filter=A", "-z", config.migration_refresh_from, "HEAD",
+                        "--", "platforms/hackerrank/")
+        refresh = {path for path in paths.split("\0") if path.endswith("/README.md")}
+    changes = set()
+    failures = set()
+    for judge in config.judges:
+        try:
+            adapter = (adapters or ADAPTERS)[judge.name](replace(judge, since=None, verdicts=("all",)))
+            items = list(adapter.list_submissions())
+        except JUDGE_ERRORS as error:
+            warn_judge_failure(failures, judge, "migration history", error)
+            continue
+        changes.update(reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run))
+    previous_archives = json.loads(before)["archives"]
+    remapped = sum(
+        row["path"] != previous_archives.get(key, {}).get(slot, {}).get("path", row["path"])
+        for key, rows in state["archives"].items() for slot, row in rows.items()
+    )
+    print(f"Migration: {remapped} existing checkpoint path(s) remapped")
+    if not state.get("migration"):
+        state.pop("migration", None)
+    if not dry_run and (changes or restore or before != json.dumps(state, sort_keys=True)):
+        write(checkpoint, json.dumps(state, indent=2, sort_keys=True) + "\n")
+        git.commit("Reconcile competitive programming archive layout", sorted(changes | {config.state_file}),
+                   datetime.now(UTC), config)
+    if failures and config.fail_on_judge_error:
+        raise JudgeSyncError(f"judge migration failed: {', '.join(sorted(failures))}")

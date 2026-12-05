@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
 from cp_sync.judges.hackerrank import HackerRank
+from cp_sync.migration import migrate_archive
 from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
 from cp_sync.presentation import submission_summary
 
@@ -191,9 +193,9 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(sorted(self.git.run("ls-files").splitlines()), [
             ".cp-sync/state.json",
             "platforms/library-checker/problem/README.md",
-            "platforms/library-checker/problem/solution-cpp.cpp",
-            "platforms/library-checker/problem/solution-rust.rs",
-            "solutions/aizu/problem/2023-11-14-solution.py",
+            "platforms/library-checker/problem/solution-5.cpp",
+            "platforms/library-checker/problem/solution-6.rs",
+            "solutions/aizu/problem/2023-11-14-solution-3.py",
             "solutions/aizu/problem/README.md",
         ])
         self.assertEqual(self.git.run("log", "--format=%s", "HEAD~3..HEAD").splitlines(), [
@@ -230,8 +232,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(Config([judge]), {"aizu": list(reversed(items[:-1]))}), 0)
         judge.mode = "best-per-language"
         self.assertEqual(self.execute(Config([judge]), {"aizu": items}), 2)
-        self.assertEqual((solution.parent / "solution-cpp.cpp").read_text(), "// code 1\n")
-        self.assertEqual((solution.parent / "solution-python.py").read_text(), "// code 7\n")
+        self.assertEqual((solution.parent / "solution-1.cpp").read_text(), "// code 1\n")
+        self.assertEqual((solution.parent / "solution-7.py").read_text(), "// code 7\n")
 
     def test_latest_keeps_attempts_apart_and_writes_header_after_shebang(self):
         config = Config([JudgeConfig("aizu", handle="alice", mode="latest", verdicts=("all",),
@@ -274,8 +276,8 @@ class EngineTests(unittest.TestCase):
                               record("leetcode", 2, 1700000001, language="Example Lang Two")]}
         self.assertEqual(self.execute(config, feeds), 2)
         folder = self.work / "platforms/leetcode/problem-problem"
-        self.assertTrue((folder / "solution-example-lang-one.txt").is_file())
-        self.assertTrue((folder / "solution-example-lang-two.txt").is_file())
+        self.assertTrue((folder / "solution-1.txt").is_file())
+        self.assertTrue((folder / "solution-2.txt").is_file())
 
     def test_rejects_colliding_slots_even_in_preview_or_with_identical_source(self):
         judge = JudgeConfig("aizu", handle="alice", mode="all-accepted", path_template="archive/solution.cpp")
@@ -308,9 +310,9 @@ class EngineTests(unittest.TestCase):
             judge.verdicts = ("all",)
             self.assertEqual(self.execute(config, feeds), 2)
             fetch.assert_called_once()
-        self.assertTrue((self.work / "platforms/aizu/problem/1.cpp").exists())
-        self.assertTrue((self.work / "platforms/aizu/problem/2-wrong_answer.cpp").exists())
-        self.assertTrue((self.work / "platforms/aizu/problem/3-runtime_error.cpp").exists())
+        self.assertTrue((self.work / "platforms/aizu/problem/solution-1.cpp").exists())
+        self.assertTrue((self.work / "platforms/aizu/problem/solution-2.cpp").exists())
+        self.assertTrue((self.work / "platforms/aizu/problem/solution-3.cpp").exists())
 
     def test_initial_migration_keeps_existing_tracks_and_uses_legacy_leetcode_layout(self):
         paths = {
@@ -349,7 +351,7 @@ class EngineTests(unittest.TestCase):
     def test_deleting_a_solution_keeps_the_sync_checkpoint(self):
         settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", write_statement=False)])
         feeds = {"aizu": [record("aizu", 1, 1700000000)]}
-        path = "platforms/aizu/problem/1.cpp"
+        path = "platforms/aizu/problem/solution-1.cpp"
         self.assertEqual(self.execute(settings, feeds), 1)
         state = (self.work / settings.state_file).read_bytes()
         self.git.run("rm", path)
@@ -361,12 +363,74 @@ class EngineTests(unittest.TestCase):
         self.assertFalse((self.work / path).exists())
         self.assertEqual((self.work / settings.state_file).read_bytes(), state)
 
+    def test_migration_preserves_bytes_remaps_checkpoint_and_resumes_readmes(self):
+        settings = Config([JudgeConfig("hackerrank", handle="alice", mode="all-accepted")])
+        records = [record("hackerrank", 1, 1700000000, language="Text", runtime=10, contest_id="master"),
+                   record("hackerrank", 2, 1700000001, runtime=20, contest_id="master"),
+                   record("hackerrank", 3, 1700000002, problem_id="other", contest_id="master")]
+        old = "platforms/hackerrank/master/problem"
+        self.assertEqual(self.execute(settings, {"hackerrank": records}), 3)
+        self.git.run("rm", f"{old}/README.md", "platforms/hackerrank/master/other/README.md")
+        self.git.run("commit", "-m", "Remove statements")
+        settings.migration_refresh_from = self.git.run("rev-parse", "HEAD").strip()
+        dirty = self.work / old / "README.md"
+        dirty.write_text('<div class="challenge-body-html">Legacy content</div>')
+        self.git.run("add", "--", dirty.relative_to(self.work).as_posix())
+        self.git.run("commit", "-m", "Add the legacy generated statement")
+        settings.judges[0].mode = "best"
+        settings.migration_statement_limit = 1
+        head = self.git.run("rev-parse", "HEAD")
+        adapter = FixtureAdapter(records)
+        migration = {"hackerrank": lambda _: adapter}
+        with redirect_stdout(io.StringIO()) as log:
+            migrate_archive(self.git, settings, dry_run=True, adapters=migration)
+        self.assertIn("statements rendered=1", log.getvalue())
+        self.assertIn("2 existing checkpoint path(s) remapped", log.getvalue())
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+        self.assertFalse((self.work / old / "solution.txt").exists())
+        migrate_archive(self.git, settings, adapters=migration)
+        self.assertEqual((self.work / old / "solution.txt").read_text(), "// code 1\n")
+        self.assertEqual((self.work / old / "solution-2.cpp").read_text(), "// code 2\n")
+        self.assertIn("Legacy content", dirty.read_text())
+        migrate_archive(self.git, settings, adapters=migration)
+        self.assertNotIn("Legacy content", dirty.read_text())
+        head = self.git.run("rev-parse", "HEAD")
+        migrate_archive(self.git, settings, adapters=migration)
+        self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+        faster = replace(records[1], submission_id="4", code="// newer", runtime=1)
+        self.assertEqual(self.execute(settings, {"hackerrank": records + [faster]}), 1)
+        self.assertEqual((self.work / old / "solution-1.txt").read_text(), "// code 1\n")
+        self.assertEqual((self.work / old / "solution.cpp").read_text(), "// newer\n")
+
+    def test_migration_matches_leetcode_source_language_and_git_date_without_guessing(self):
+        folder = "platforms/leetcode/0001-two-sum"
+        for name, source in (("solution-cpp.cpp", "same\n"), ("solution.py", "unique\n"),
+                             ("solution-rust.rs", "not in history\n")):
+            path = self.work / folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+        self.git.run("add", "--", folder)
+        self.git.run("commit", "-m", "Import legacy solutions", env={"GIT_AUTHOR_DATE": "@1700000000 +0000"})
+        item = record("leetcode", 1, 1700000000, problem_id="two-sum", code="same")
+        records = [item, replace(item, submission_id="2", submitted_at=timestamp(1700000001)),
+                   replace(item, submission_id="3", code="unique", language="Python")]
+        adapter = FixtureAdapter(records)
+        settings = Config([JudgeConfig("leetcode", handle="alice", write_statement=False)])
+        with patch.object(adapter, "details", side_effect=lambda item: item, create=True):
+            with redirect_stdout(io.StringIO()) as log:
+                migrate_archive(self.git, settings, adapters={"leetcode": lambda _: adapter})
+        self.assertIn("keeping unmatched solution " + folder + "/solution-rust.rs", log.getvalue())
+        self.assertEqual((self.work / folder / "solution-1.cpp").read_text(), "same\n")
+        self.assertEqual((self.work / folder / "solution-rust.rs").read_text(), "not in history\n")
+        state = json.loads((self.work / settings.state_file).read_text())
+        self.assertEqual(next(iter(state["archives"].values()))["3"]["path"], folder + "/solution-3.py")
+
     def test_cli_restores_and_pushes_deleted_state_without_solution_commits(self):
         settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", write_statement=False)])
         feeds = {"aizu": [record("aizu", 1, 1700000000), record("aizu", 2, 1700000001)]}
         self.assertEqual(self.execute(settings, feeds), 2)
         state = (self.work / settings.state_file).read_bytes()
-        self.git.run("rm", settings.state_file, "platforms/aizu/problem/2.cpp")
+        self.git.run("rm", settings.state_file, "platforms/aizu/problem/solution-2.cpp")
         self.git.run("commit", "-m", "Delete the state and one solution")
         deleted_head = self.git.run("rev-parse", "HEAD")
         remote = self.root / "origin.git"
@@ -386,7 +450,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").strip(),
                          settings.state_file)
         self.assertEqual((self.work / settings.state_file).read_bytes(), state)
-        self.assertFalse((self.work / "platforms/aizu/problem/2.cpp").exists())
+        self.assertFalse((self.work / "platforms/aizu/problem/solution-2.cpp").exists())
         self.assertEqual(self.git.run("rev-parse", "HEAD").split()[0],
                          self.git.run("ls-remote", "origin", "refs/heads/main").split()[0])
 
@@ -431,11 +495,11 @@ class EngineTests(unittest.TestCase):
         rows.append(rows[0] | {"id": 3, "created_at_epoch": 1700000003})
         self.assertEqual(execute({3: {"code": "old solution"}}), [3])
         checkpoint_bytes = checkpoint.read_bytes()
-        self.git.run("rm", config.state_file, "platforms/hackerrank/master/strings/3.cpp")
+        self.git.run("rm", config.state_file, "platforms/hackerrank/master/strings/solution-3.cpp")
         self.git.run("commit", "-m", "Delete solution and checkpoint")
         self.assertEqual(execute({}), [])
         self.assertEqual(checkpoint.read_bytes(), checkpoint_bytes)
-        self.assertFalse((self.work / "platforms/hackerrank/master/strings/3.cpp").exists())
+        self.assertFalse((self.work / "platforms/hackerrank/master/strings/solution-3.cpp").exists())
         self.assertEqual(self.git.run("show", "-s", "--format=%s").strip(), "Restore cp-sync archive checkpoint")
         self.assertEqual(execute({1: {"custom": True}, 2: {"code": "newly available"}},
                                  now=1700000100 + 30 * 86400), [1, 2])
@@ -491,16 +555,16 @@ class EngineTests(unittest.TestCase):
             "Statement text.", {"Time limit": "1 sec", "Tags": "graphs"},
         )):
             self.assertEqual(self.execute(settings, {"aizu": [old, new]}), 2)
-        self.assertTrue((existing.parent / "1.cpp").exists())
+        self.assertTrue((existing.parent / "solution-1.cpp").exists())
         self.assertEqual(existing.read_text(), "Existing statement")
         folder = self.work / "platforms/aizu/0002-cafe-graphs"
         self.assertIn("// Problem: Café & Graphs\n// Problem URL: https://fixture.test/problem\n// Submission ID: 2\n",
-                      (folder / "2.cpp").read_text())
+                      (folder / "solution-2.cpp").read_text())
         self.assertIn("# Café & Graphs\n\n[Original problem]", (folder / "README.md").read_text())
         self.assertIn("- **Time limit:** 1 sec\n- **Tags:** graphs", (folder / "README.md").read_text())
         renamed = record("aizu", 3, 1700000002, problem_id="0002", problem_name="A New Title")
         self.assertEqual(self.execute(settings, {"aizu": [renamed]}), 1)
-        self.assertTrue((folder / "3.cpp").exists())
+        self.assertTrue((folder / "solution-3.cpp").exists())
 
     def test_deleted_legacy_leetcode_path_is_skipped_before_downloading_source(self):
         path = "platforms/leetcode/0001-two-sum/solution.cpp"
@@ -528,7 +592,7 @@ class EngineTests(unittest.TestCase):
         self.assertFalse((self.work / settings.state_file).exists())
         with patch.object(FixtureAdapter, "problem_index", return_value="0002", create=True):
             self.assertEqual(self.execute(settings, {"leetcode": [other]}), 1)
-        self.assertTrue((self.work / "platforms/leetcode/0002-another-problem/solution.cpp").exists())
+        self.assertTrue((self.work / "platforms/leetcode/0002-another-problem/solution-2.cpp").exists())
 
     def test_limit_can_resume_and_missing_source_is_not_checkpointed(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", mode="all-accepted", max_submissions=1)])

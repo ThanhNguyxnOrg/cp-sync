@@ -48,19 +48,24 @@ class Adapter:
         if self.statements_paused:
             return None
         try:
-            page = self.page(url, **kwargs)
-            node = page.select_one(selector)
-            if node:
-                fields = {key: value.get_text(" ", strip=True) for key, css in (metadata or {}).items()
-                          if (value := page.select_one(css))}
-                body = statement_markdown(str(page) if fragment else str(node), url, inline_math=inline_math)
-                return ProblemStatement(body, fields) if body else None
+            return self.statement_from_page(self.page(url, **kwargs), url, selector, metadata=metadata,
+                                            fragment=fragment, inline_math=inline_math)
         except HTTPError as error:
             if error.blocked_by or error.status == 429:
                 self.statements_paused = True
                 self.warn_once("statements", f"{error.blocked_by or error}; deferring remaining statement requests")
             elif error.status not in (301, 302, 303, 307, 308, 401, 403, 404):
                 raise
+        return None
+
+    @staticmethod
+    def statement_from_page(page, url, selector, *, metadata=None, fragment=False, inline_math=None):
+        node = page.select_one(selector)
+        if node:
+            fields = {key: value.get_text(" ", strip=True) for key, css in (metadata or {}).items()
+                      if (value := page.select_one(css))}
+            body = statement_markdown(str(page) if fragment else str(node), url, inline_math=inline_math)
+            return ProblemStatement(body, fields) if body else None
         return None
 
 

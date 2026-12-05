@@ -89,6 +89,10 @@ class Config:
     stats_readme: str = ""
     dry_run: bool = False
     fail_on_judge_error: bool = False
+    migrate_layout: bool = False
+    migration_statement_limit: int = 25
+    migration_match_limit: int = 600
+    migration_refresh_from: str = ""
 
 
 def action_env(name):
@@ -225,9 +229,15 @@ def load(path: Path | None, *, action_inputs=False):
             raise SyncError("set at least one judge handle input or configure an enabled judge in YAML")
         raise SyncError("configure at least one enabled judge")
     config = Config(judges, **raw)
-    for key in ("dry_run", "fail_on_judge_error"):
+    for key in ("dry_run", "fail_on_judge_error", "migrate_layout"):
         if type(getattr(config, key)) is not bool:
             raise SyncError(f"{key} must be a boolean")
+    for key in ("migration_statement_limit", "migration_match_limit"):
+        if type(getattr(config, key)) is not int or getattr(config, key) < 0:
+            raise SyncError(f"{key} must be a nonnegative integer")
+    if not isinstance(config.migration_refresh_from, str) or (
+            config.migration_refresh_from and not re.fullmatch(r"[0-9a-f]{40}", config.migration_refresh_from)):
+        raise SyncError("migration_refresh_from must be a full Git commit SHA")
     if any(not isinstance(getattr(config, key), str) for key in (
         "author_name", "author_email", "committer_name", "committer_email", "state_file",
         "stats_readme",

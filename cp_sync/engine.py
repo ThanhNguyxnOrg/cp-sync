@@ -8,7 +8,7 @@ from string import Formatter
 from time import monotonic
 
 from .judges import ADAPTERS
-from .model import JudgeSyncError, SyncError, language, number, timestamp
+from .model import JudgeSyncError, SyncError, language, number, slug, timestamp
 from .presentation import render_statement, solution_text, submission_summary
 
 LEETCODE_TEMPLATE = "platforms/leetcode/{problem_index}-{problem_slug}/{file}"
@@ -46,13 +46,8 @@ def file_fields(submission, judge):
     else:
         fields["contest_folder"] = fields["contest_id"]
         fields["problem_folder"] = fields["problem_id"]
-    if judge.mode == "all-accepted":
-        fields["file"] = f"{fields['submission_id']}.{fields['ext']}"
-    else:
-        distinguish_language = judge.name != "leetcode" or fields["ext"] == "txt"
-        per_language = judge.mode == "best-per-language" or (judge.mode == "latest-per-language" and distinguish_language)
-        stem = f"solution-{fields['lang']}" if per_language else "solution"
-        fields["file"] = f"{stem}.{fields['ext']}"
+    stem = "solution" if judge.mode == "best" else f"solution-{fields['submission_id']}"
+    fields["file"] = f"{stem}.{fields['ext']}"
     return fields
 
 
@@ -65,7 +60,7 @@ def solution_path(fields, judge):
             "hackerrank": HACKERRANK_TEMPLATE,
         }.get(judge.name, DEFAULT_TEMPLATE)
     path = Path(render(template, fields))
-    if fields["verdict"] != "accepted":
+    if fields["verdict"] != "accepted" and judge.path_template:
         path = path.with_name(f"{path.stem}-{fields['verdict']}{path.suffix}")
     return path.as_posix()
 
@@ -190,8 +185,9 @@ def previous_ids(tracked, judge):
         return set()
     prefix = f"platforms/{judge.name}/"
     depth = 6 if judge.name == "codeforces" else 5
-    return {Path(path).stem for path in tracked if path.startswith(prefix)
-            and len(Path(path).parts) == depth and Path(path).stem.isdigit()}
+    ids = (re.fullmatch(r"(?:solution-)?([0-9]+)(?:-[a-z_-]+)?", Path(path).stem)
+           for path in tracked if path.startswith(prefix) and len(Path(path).parts) == depth)
+    return {match[1] for match in ids if match}
 
 
 def legacy_checkpoint(git, prefix):
@@ -271,7 +267,7 @@ def run(git, config, *, dry_run=False, adapters=None):
         entries = state["archives"].setdefault(archive_key, {})
         for row in entries.values():
             parent = Path(row["path"]).parent
-            if row.get("problem_id") and parent.parts[:2] == ("platforms", judge.name) and len(parent.parts) == 3:
+            if row.get("problem_id") and parent.parts[:2] == ("platforms", judge.name):
                 problem_folders[archive_key, row["problem_id"]] = parent.name
         existing_ids = previous_ids(tracked, judge)
         if judge.mode == "all-accepted" and hasattr(adapter, "skip_submission_ids"):
@@ -322,8 +318,10 @@ def run(git, config, *, dry_run=False, adapters=None):
                     warn_judge_failure(failures, judge, "problem lookup", error)
                     continue
             if item.problem_index:
-                path = solution_path(file_fields(item, judge), judge)
-                if path in legacy_paths or path in tracked:
+                fields = file_fields(item, judge)
+                path = solution_path(fields, judge)
+                historical = solution_path(fields | {"file": f"solution.{fields['ext']}"}, judge)
+                if {path, historical} & (legacy_paths | tracked):
                     legacy_skips[judge.name] += 1
                     continue
         try:
@@ -343,6 +341,8 @@ def run(git, config, *, dry_run=False, adapters=None):
                 suggested = problem_id if title in (problem_id, "unknown") else f"{problem_id}-{title}"
                 fields["problem_folder"] = problem_folders.get(folder_key, suggested)
         relative = solution_path(fields, judge)
+        if current and current.get("problem_id") and not judge.path_template and judge.mode == "best":
+            relative = Path(current["path"]).with_name(Path(relative).name).as_posix()
         solution = git.path(relative)
         if solution in (state_path, stats):
             raise SyncError("solution path overlaps a state or stats file")
@@ -362,6 +362,21 @@ def run(git, config, *, dry_run=False, adapters=None):
             ):
                 continue
             raise SyncError(f"refusing to overwrite an existing archive path: {relative}")
+        prior_copy = None
+        accepted_entries = {}
+        if current and judge.mode != "all-accepted":
+            accepted_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), "all-accepted"])
+            accepted_entries = state["archives"].get(accepted_key, {})
+            prior = accepted_entries.get(current["id"])
+            if prior and prior["path"] == current["path"]:
+                if judge.mode == "best" or old == solution:
+                    previous_path = Path(current["path"])
+                    saved = previous_path.with_name(f"solution-{slug(current['id'])}{previous_path.suffix}").as_posix()
+                    prior_copy = git.path(saved)
+                    if prior_copy.exists() or saved in managed_paths:
+                        raise SyncError(f"refusing to overwrite a preserved solution: {saved}")
+                else:
+                    old = None
         message = render(judge.commit_message, fields | {"summary": submission_summary(item)}).strip()
         if not message:
             raise SyncError("commit message cannot be empty")
@@ -391,6 +406,17 @@ def run(git, config, *, dry_run=False, adapters=None):
             if statements[key]:
                 text = render_statement(item, statements[key])
         paths = {relative, config.state_file}
+        if prior_copy:
+            if old.is_file():
+                old.rename(prior_copy)
+                paths.update((prior_copy.relative_to(git.root).as_posix(), current["path"]))
+            saved = prior_copy.relative_to(git.root).as_posix()
+            previous = current["path"]
+            for archive in state["archives"].values():
+                for row in archive.values():
+                    if row["path"] == previous:
+                        row["path"] = saved
+            managed_paths.add(saved)
         if old and old != solution and old.exists():
             if old in (state_path, stats):
                 raise SyncError("existing archive state points at a state or stats file")
@@ -404,9 +430,11 @@ def run(git, config, *, dry_run=False, adapters=None):
             "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
             "judge": judge.name, "submitted_at": item.submitted_at.isoformat(),
         }
-        if default_folder:
+        if default_folder or prior_copy or (current and current.get("problem_id")):
             entries[slot]["problem_id"] = fields["problem_id"]
             problem_folders[folder_key] = fields["problem_folder"]
+        if prior_copy and judge.mode == "best":
+            accepted_entries[item.submission_id] = entries[slot] | {"rank": rank(item, "all-accepted")}
         write(solution, solution_text(item, judge.solution_header))
         saved_outcomes = refresh_outcomes()
         write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")

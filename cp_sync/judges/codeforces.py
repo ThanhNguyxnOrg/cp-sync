@@ -1,9 +1,11 @@
 import base64
 import hashlib
+import re
 import secrets
 import string
 import time
 
+from ..http import HTTPError
 from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from ..statement import CODEFORCES_MATH
 from .base import Adapter, unique_pages
@@ -16,6 +18,7 @@ class Codeforces(Adapter):
     def __init__(self, config, http=None):
         super().__init__(config, http)
         self.source_offsets = {}
+        self.contest_statements = {}
 
     def api(self, method, **params):
         if not self.config.public_only:
@@ -104,6 +107,40 @@ class Codeforces(Adapter):
         return None
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, ".problem-statement", inline_math=CODEFORCES_MATH, metadata={
+        metadata = {
             "Time limit": ".problem-statement .time-limit", "Memory limit": ".problem-statement .memory-limit",
-        })
+        }
+        url = submission.problem_url
+        if not (route := re.fullmatch(re.escape(self.base) + r"/contest/([0-9]+)/problem/([a-zA-Z0-9]+)", url)):
+            return self.read_statement(url, ".problem-statement", inline_math=CODEFORCES_MATH, metadata=metadata)
+        if self.statements_paused:
+            return None
+        contest, index = route.groups()
+        batch = f"{self.base}/contest/{contest}/problems"
+        block = None
+        for candidate in (url, f"{self.base}/problemset/problem/{contest}/{index}", batch):
+            try:
+                if candidate == batch:
+                    if contest not in self.contest_statements:
+                        self.contest_statements[contest] = self.page(batch)
+                    page = self.contest_statements[contest].select_one(f'.problemindexholder[problemindex="{index}"]')
+                    if page is None:
+                        continue
+                else:
+                    page = self.page(candidate)
+                if statement := self.statement_from_page(
+                    page, candidate, ".problem-statement", metadata=metadata, inline_math=CODEFORCES_MATH,
+                ):
+                    return statement
+            except HTTPError as error:
+                if error.status == 429:
+                    block = error
+                    break
+                if error.blocked_by:
+                    block = error.blocked_by
+                elif error.status not in (301, 302, 303, 307, 308, 401, 403, 404):
+                    raise
+        if block:
+            self.statements_paused = True
+            self.warn_once("statements", f"{block}; deferring remaining statement requests")
+        return None
