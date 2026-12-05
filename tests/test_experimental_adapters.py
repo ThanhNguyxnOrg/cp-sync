@@ -11,6 +11,7 @@ from cp_sync.config import JudgeConfig
 from cp_sync.http import HTTPError
 from cp_sync.judges import ADAPTERS
 from cp_sync.model import language
+from cp_sync.presentation import submission_summary
 
 
 def response(text, mime="text/plain"):
@@ -130,29 +131,45 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         base = "https://acm.timus.ru"
         url = base + "/status.aspx"
 
-        def row(sid, author=7):
-            return f"""<tr class="even"><td class="id">{sid}</td>
+        def row(sid, author=7, link=False):
+            id_cell = f'<a href="getsubmit.aspx/{sid}.cpp">{sid}</a>' if link else str(sid)
+            return f"""<tr class="even"><td class="id">{id_cell}</td>
             <td class="date"><nobr>20:15:22</nobr><br><nobr>4 May 2025</nobr></td>
             <td class="coder"><a href="author.aspx?id={author}">Alice</a></td>
-            <td class="problem"><a href="problem.aspx?space=1&amp;num=1000">1000. A+B</a></td>
+            <td class="problem"><a href="problem.aspx?space=1&amp;num=1000">1000<span class="problemname">. A+B</span></a></td>
             <td class="language">G++ 13.2 x64</td><td class="verdict_ac">Accepted</td>
-            <td class="runtime">0.01</td></tr>"""
+            <td class="runtime">0.01</td><td class="memory">1 228 KB</td></tr>"""
 
         params = {"space": "1", "author": "7", "locale": "en"}
-        source = base + "/getsubmit.aspx?id=98"
+        source = base + "/getsubmit.aspx/98.cpp"
+        problem = base + "/problem.aspx?space=1&num=1000"
         adapter = self.adapter("timus", [
-            (request(url, params=params), table(row(98) + row(97, author=8), 'class="status"')
+            (request(url, params=params), table(row(98, link=True) + row(97, author=8), 'class="status"')
              + '<a href="status.aspx?space=1&amp;author=7&amp;from=96">Next 10</a>'),
             (request(url, params=params | {"from": "96"}), table(row(96), 'class="status"')),
             (source, response("<form></form>", "text/html")),
             (request(source, method="POST", data={"Action": "getsubmit", "JudgeID": "7", "Password": "fixture"}),
              response("int main() {}", "application/octet-stream")),
+            (request(problem, params={"locale": "en"}), """<div class="problem_limits">Time limit: 1 second</div>
+             <div id="problem_text"><p>Add the numbers.</p><img src="/image/get.aspx/example" alt="Illustration">
+             <h3>Sample</h3><table class="sample"><tr><th>input</th><th>output</th></tr>
+             <tr><td><pre>1 2\r\n3 4\r\n</pre></td><td><pre>3\r\n7\r\n</pre></td></tr></table></div>
+             <a>Submit solution</a>"""),
         ], handle="7")
         first, second = adapter.list_submissions()
         self.assertEqual([i.submission_id for i in (first, second)], ["98", "96"])
         self.assertEqual(first.submitted_at.isoformat(), "2025-05-04T15:15:22+00:00")
         self.assertEqual(language(first.language)[1], "cpp")
         self.assertEqual(adapter.source(first), "int main() {}")
+        self.assertEqual(second.url, base + "/getsubmit.aspx?id=96")
+        self.assertEqual(submission_summary(first), "[Timus] 1000. A+B - Runtime 10 ms, Memory 1228 KB")
+        self.assertEqual(language("GCC 13.2 x64")[1], "c")
+        self.assertEqual(language("Visual C 2022 x64")[1], "c")
+        statement = adapter.statement(first)
+        self.assertIn("![Illustration](https://acm.timus.ru/image/get.aspx/example)", statement.body)
+        self.assertIn("#### Input\n\n```\n1 2\n3 4\n```", statement.body)
+        self.assertIn("#### Output\n\n```\n3\n7\n```", statement.body)
+        self.assertNotIn("Submit solution", statement.body)
         self.assertFalse(adapter.http.responses)
 
     def test_spoj_session_status_pagination_and_download_fallback(self):

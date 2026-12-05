@@ -117,7 +117,7 @@ LANGUAGES = (
     ("zig", "zig", r"^zig\b"),
     ("whitespace", "ws", r"^whitespace\b"),
     ("text", "txt", r"^(?:plain[\s-]*text|text)$"),
-    ("c", "c", r"^(?:gnu\s*|clang\s*)?c(?:\b|\d)"),
+    ("c", "c", r"^(?:(?:gnu\s*|clang\s*|visual\s+)?c(?:\b|\d)|gcc\b)"),
 )
 
 

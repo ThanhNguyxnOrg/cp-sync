@@ -12,7 +12,7 @@ METRIC_UNITS = {
     "kattis": ("s", ""),
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
-    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"), "spoj": ("s", ""),
+    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"), "spoj": ("s", ""), "timus": ("ms", "KB"),
 }
 
 COMMENT_PREFIXES = {
@@ -38,6 +38,8 @@ def submission_summary(item):
         value = number(raw)
         if value is None:
             continue
+        if item.judge == "timus" and label == "Runtime":
+            value *= 1000
         amount = f"{value:g}" + (f" {unit}" if unit else "")
         pct = number(percentile)
         if pct is not None and pct <= 100:

@@ -5,6 +5,14 @@ from ..model import Submission, normalize_verdict, number
 from .experimental import ExperimentalWebAdapter, Unavailable
 
 
+def memory_kb(cell):
+    text = "".join(cell.get_text().split()) if cell else ""
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([KM]B)", text, re.I)
+    if match and (size := number(match[1])) is not None:
+        return size * (1024 if match[2].upper() == "MB" else 1)
+    return None
+
+
 class Timus(ExperimentalWebAdapter):
     base_url = "https://acm.timus.ru"
 
@@ -31,11 +39,22 @@ class Timus(ExperimentalWebAdapter):
                     continue
                 owner_id = parse_qs(urlsplit(owner["href"]).query).get("id", [])
                 problem_id = parse_qs(urlsplit(problem["href"]).query).get("num", [""])[0]
-                sid = row.select_one("td.id").get_text(strip=True)
+                id_cell = row.select_one("td.id")
+                sid = id_cell.get_text(strip=True)
                 problem_url = self.local_url(url, problem["href"])
                 if (owner_id != [self.handle] or not sid.isascii() or not sid.isdigit()
                         or not problem_id or not problem_url):
                     continue
+                source_url = f"{self.base}/getsubmit.aspx?id={sid}"
+                if link := id_cell.select_one("a[href]"):
+                    target = self.local_url(url, link["href"])
+                    if target and re.fullmatch(rf"/getsubmit\.aspx/{sid}\.[a-z0-9]+",
+                                               urlsplit(target).path, re.I):
+                        source_url = target
+                title_node = problem.select_one(".problemname")
+                title = (title_node or problem).get_text(" ", strip=True)
+                title = re.sub(rf"^{re.escape(problem_id)}\s*\.\s*|^\.\s*", "", title)
+                title = title or problem_id
                 when = self.original_time(row.select_one("td.date"), ("%H:%M:%S %d %b %Y",))
                 if when:
                     lang = row.select_one("td.language")
@@ -43,10 +62,9 @@ class Timus(ExperimentalWebAdapter):
                     if not lang:
                         raise Unavailable("Timus status columns changed")
                     yield Submission(
-                        self.config.name, sid, problem_id, problem.get_text(" ", strip=True),
-                        when, lang.get_text(" ", strip=True),
-                        f"{self.base}/getsubmit.aspx?id={sid}", problem_url,
-                        runtime=number(runtime.get_text(strip=True)) if runtime else None, verdict=verdict,
+                        self.config.name, sid, problem_id, title, when, lang.get_text(" ", strip=True),
+                        source_url, problem_url, runtime=number(runtime.get_text(strip=True)) if runtime else None,
+                        memory=memory_kb(row.select_one("td.memory")), verdict=verdict,
                     )
             cursor = None
             for anchor in page.select("a[href*='from=']"):
@@ -71,5 +89,23 @@ class Timus(ExperimentalWebAdapter):
 
     def statement(self, submission):
         return self.read_statement(submission.problem_url, "#problem_text", metadata={
-            "Limits": ".problem_limits", "Tags": ".problem_tags",
+            "Limits": ".problem_limits",
         }, params={"locale": "en"})
+
+    @staticmethod
+    def statement_from_page(page, url, selector, **kwargs):
+        for table in page.select(f"{selector} table.sample"):
+            headings = table.select("th")
+            samples = [row.select("td > pre") for row in table.select("tr:has(td)")]
+            if not headings or not samples or any(len(row) != len(headings) for row in samples):
+                continue
+            block = page.new_tag("div")
+            for row in samples:
+                for heading, sample in zip(headings, row, strict=True):
+                    label = page.new_tag("h4")
+                    label.string = heading.get_text(" ", strip=True).capitalize()
+                    code = page.new_tag("cpsyncexample")
+                    code.string = sample.get_text().replace("\r\n", "\n").rstrip("\n")
+                    block.extend((label, code))
+            table.replace_with(block)
+        return ExperimentalWebAdapter.statement_from_page(page, url, selector, **kwargs)
