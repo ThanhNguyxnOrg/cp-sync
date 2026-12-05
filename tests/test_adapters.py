@@ -11,7 +11,7 @@ from cp_sync.config import JudgeConfig
 from cp_sync.http import HTTP, HTTPError
 from cp_sync.judges import ADAPTERS
 from cp_sync.judges.atcoder import INDEX
-from cp_sync.model import SyncError, timestamp
+from cp_sync.model import SyncError, language, timestamp
 
 
 class FixtureHTTP:
@@ -47,6 +47,149 @@ class AdaptersTest(unittest.TestCase):
             "HR_COOKIE": "sample", "CSES_COOKIE": "PHPSESSID=sample",
         }):
             return ADAPTERS[name](JudgeConfig(name, handle="alice", **kwargs), FixtureHTTP(*fixtures))
+
+    def test_aizu_history_pagination_and_public_review(self):
+        base = "https://onlinejudge.u-aizu.ac.jp/api"
+        first = {"judgeId": 7, "userId": "Alice", "problemId": "0001", "status": 4,
+                 "submissionDate": 1700000000123, "language": "C++23", "cpuTime": 0, "memory": 35}
+        review = {"judgeId": 7, "userId": "Alice", "problemId": "0001",
+                  "policy": "public", "sourceCode": "// fixture"}
+
+        def page(index):
+            def check(url, kwargs):
+                self.assertEqual(url, base + "/submission_records/users/alice")
+                self.assertEqual(kwargs["params"], {"page": index, "size": 2})
+                self.assertEqual(kwargs["headers"], {})
+            return check
+
+        adapter = self.adapter("aizu", [
+            (page(0), [first, first | {"judgeId": 6, "status": 1}]),
+            (page(1), [first | {"judgeId": 5, "userId": "someone-else"}]),
+            (base + "/reviews/7", review | {"policy": "private"}),
+            (base + "/reviews/7", review | {"problemId": "0002"}),
+            (base + "/reviews/7", review),
+        ])
+        adapter.page_size = 2
+        item, = adapter.list_submissions()
+        self.assertEqual((item.submitted_at, item.runtime, language(item.language)),
+                         (timestamp(1700000000), 0, ("cpp", "cpp")))
+        self.assertIsNone(adapter.source(item))
+        self.assertIsNone(adapter.source(item))
+        self.assertEqual(adapter.source(item), "// fixture")
+        self.assertFalse(adapter.http.responses)
+
+    def test_library_checker_offsets_and_source_identity(self):
+        base = "https://v3.api.judge.yosupo.jp/submissions"
+        first = {"id": 25, "problem_name": "aplusb", "problem_title": "A + B",
+                 "user_name": "alice", "status": "AC", "lang": "rust", "time": 0.001, "memory": 128,
+                 "submission_time": "2025-05-04T11:10:24.476191Z"}
+
+        def page(skip):
+            def check(url, kwargs):
+                self.assertEqual(url, base)
+                self.assertEqual(kwargs["params"], {
+                    "user": "alice", "status": "AC", "order": "-id", "limit": 100, "skip": skip,
+                })
+                self.assertEqual(kwargs["headers"], {})
+            return check
+
+        adapter = self.adapter("library-checker", [
+            (page(0), {"count": 3, "submissions": [first, first | {"id": 24, "user_name": "bob"}]}),
+            (page(2), {"count": 3, "submissions": [first | {"id": 23, "status": "WA"}]}),
+            (base + "/25", {"overview": first | {"id": 26}, "source": "mismatch"}),
+            (base + "/25", {"overview": first, "source": "fn main() {}"}),
+        ])
+        item, = adapter.list_submissions()
+        self.assertEqual(item.submitted_at.isoformat(), "2025-05-04T11:10:24+00:00")
+        self.assertEqual(language(item.language), ("rust", "rs"))
+        self.assertIsNone(adapter.source(item))
+        self.assertEqual(adapter.source(item), "fn main() {}")
+        self.assertFalse(adapter.http.responses)
+
+    def test_yukicoder_filtered_pages_japan_time_and_raw_source(self):
+        base = "https://yukicoder.me"
+
+        def cell_row(sid, owner=123, verdict="AC"):
+            return f"""<tr><td class="col-id"><a href="/submissions/{sid}">{sid}</a></td>
+            <td class="time col-date">2025-05-04 18:00:00</td>
+            <td class="table_username col-user"><a href="/users/{owner}">alice</a></td>
+            <td class="col-problem"><a href="/problems/no/17">No.17 Example</a></td>
+            <td class="col-lang">C++23</td><td class="col-status"><span>{verdict}</span></td>
+            <td class="col-score">300</td><td class="col-runtime">9 ms</td></tr>"""
+
+        def page(index):
+            def check(url, kwargs):
+                self.assertEqual(url, base + "/submissions")
+                self.assertEqual(kwargs["params"], {"submitter": "123", "status": "AC", "page": index})
+            return check
+
+        table = '<table class="table submissions-table">{}</table>'
+        adapter = ADAPTERS["yukicoder"](JudgeConfig("yukicoder", handle="123"), FixtureHTTP(
+            (page(1), table.format(cell_row(3) + cell_row(2, owner=99))
+             + '<a href="/submissions?submitter=123&amp;page=2&amp;status=AC">next</a>'),
+            (page(2), table.format(cell_row(1, verdict="WA"))),
+            (base + "/submissions/3/source", SimpleNamespace(headers={"Content-Type": "text/html"}, text="login")),
+            (base + "/submissions/3/source", SimpleNamespace(headers={"Content-Type": "text/plain"},
+                                                             text="// source")),
+        ))
+        item, = adapter.list_submissions()
+        self.assertEqual((item.problem_id, item.score, item.runtime), ("17", 300, 9))
+        self.assertEqual(item.submitted_at.isoformat(), "2025-05-04T09:00:00+00:00")
+        self.assertEqual(language(item.language), ("cpp", "cpp"))
+        self.assertIsNone(adapter.source(item))
+        self.assertEqual(adapter.source(item), "// source")
+        self.assertFalse(adapter.http.responses)
+        adapter.http = FixtureHTTP((page(1), table.format("<tr><th>ID</th></tr>")))
+        self.assertEqual(adapter.list_submissions(), [])
+
+    def test_public_adapters_defer_restricted_or_rate_limited_history_and_source(self):
+        for name, path, detail in [
+            ("aizu", "/api/submission_records/users/alice", "/api/reviews/1"),
+            ("library-checker", "/submissions", "/submissions/1"),
+            ("yukicoder", "/submissions", "/submissions/1/source"),
+        ]:
+            for status, block in [(401, None), (403, None), (429, None), (403, "Cloudflare challenge")]:
+                with self.subTest(judge=name, status=status, block=block):
+                    cls = ADAPTERS[name]
+                    err = HTTPError("public.example", status, block)
+                    adapter = cls(JudgeConfig(name, handle="123" if name == "yukicoder" else "alice"),
+                                  FixtureHTTP((cls.base_url + path, err), (cls.base_url + detail, err)))
+                    item = SimpleNamespace(submission_id="1")
+                    with redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(adapter.list_submissions(), [])
+                        self.assertIsNone(adapter.source(item))
+                        if block or status == 429:
+                            self.assertIsNone(adapter.source(item))
+                    self.assertIn("without writing partial history", output.getvalue())
+                    self.assertIn(block or f"HTTP {status}", output.getvalue())
+                    self.assertFalse(adapter.http.responses)
+
+    def test_codeforces_gym_uses_contest_metadata_and_gym_links(self):
+        base = "https://codeforces.com"
+        item = {"id": 55, "contestId": 100001, "creationTimeSeconds": 1700000000, "verdict": "OK",
+                "author": {"members": [{"handle": "alice"}]}, "programmingLanguage": "GNU C++20",
+                "problem": {"index": "A", "name": "Gym Sample"}}
+        adapter = self.adapter("codeforces", [
+            (base + "/api/contest.list", {"status": "OK", "result": []}),
+            (base + "/api/contest.list", {"status": "OK", "result": [
+                {"id": 100001, "phase": "FINISHED", "name": "Gym round"},
+            ]}),
+            (base + "/api/user.status", {"status": "OK", "result": [item]}),
+        ], public_only=True)
+        submission, = list(adapter.list_submissions())
+        self.assertEqual(submission.contest_name, "Gym round")
+        self.assertEqual(submission.url, base + "/gym/100001/submission/55")
+        self.assertEqual(submission.problem_url, base + "/gym/100001/problem/A")
+
+    def test_language_extensions_for_judge_labels(self):
+        for label, ext in [
+            ("C++23", "cpp"), ("G++ 13.2 x64", "cpp"), ("cpp", "cpp"), ("C17", "c"),
+            ("PYPY3", "py"), ("Python 3 (PyPy)", "py"), ("GHC", "hs"), ("Java 1.8", "java"),
+            ("rust", "rs"), ("Free Pascal", "pas"), ("kotlin", "kt"), ("unknown_42", "txt"),
+            ("d", "d"), ("LDC2", "d"), ("nim", "nim"), ("lisp", "lisp"), ("crystal", "cr"),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(language(label)[1], ext)
 
     def leetcode(self, signed_in="alice"):
         graphql = "https://leetcode.com/graphql/"
@@ -215,7 +358,49 @@ class AdaptersTest(unittest.TestCase):
                 status_code=200, headers={"CF-Mitigated": "challenge"})):
             with self.assertRaises(HTTPError) as raised:
                 http.json("https://oj.vnoi.info/api/v2/submissions")
-        self.assertEqual(raised.exception.blocked_by, "Cloudflare challenge")
+            self.assertEqual(raised.exception.blocked_by, "Cloudflare challenge")
+
+    def test_transport_retries_429_and_honors_retry_after(self):
+        http = HTTP(interval=0)
+        limited = SimpleNamespace(status_code=429, headers={"Retry-After": "7"})
+        ok = SimpleNamespace(status_code=200, headers={}, json=lambda: {"ok": True})
+        with patch.object(http.session, "request", side_effect=[limited, limited, ok]) as request, \
+                patch("cp_sync.http.time.sleep") as sleep:
+            self.assertEqual(http.json("https://fixture.test/"), {"ok": True})
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(sum(call.args == (7,) for call in sleep.call_args_list), 2)
+
+    def test_authenticated_adapters_reject_inaccessible_history(self):
+        for name, url in [
+            ("leetcode", "https://leetcode.com/graphql/"),
+            ("codeforces", "https://codeforces.com/api/contest.list"),
+            ("hackerrank", "https://www.hackerrank.com/rest/contests/master/hackers/alice/profile"),
+            ("dmoj", "https://dmoj.ca/api/v2/submissions"),
+            ("cses", "https://cses.fi/problemset/list/"),
+        ]:
+            with self.subTest(judge=name), patch.dict(
+                os.environ, {"CF_API_KEY": "sample", "CF_API_SECRET": "sample"}
+            ):
+                adapter = self.adapter(name, [(url, HTTPError("fixture.test", 401))])
+                with self.assertRaisesRegex(HTTPError, "HTTP 401"):
+                    list(adapter.list_submissions())
+
+    def test_leetcode_pagination_advances_by_received_record_count(self):
+        base = "https://leetcode.com/graphql/"
+        item = {"id": 101, "titleSlug": "example", "title": "Example", "lang": "python3",
+                "timestamp": "1700000000", "statusDisplay": "Accepted"}
+
+        def page(url, kwargs):
+            self.assertEqual(url, base)
+            self.assertEqual(kwargs["json"]["variables"], {"offset": 1, "limit": 20})
+
+        adapter = self.adapter("leetcode", [
+            (base, {"data": {"userStatus": {"username": "alice", "isSignedIn": True}}}),
+            (base, {"data": {"submissionList": {"hasNext": True, "submissions": [item]}}}),
+            (page, {"data": {"submissionList": {"hasNext": False, "submissions": [item | {"id": 100}]}}}),
+        ])
+        self.assertEqual([row.submission_id for row in adapter.list_submissions()], ["101", "100"])
+        self.assertFalse(adapter.http.responses)
 
     def test_hackerrank_uses_owned_bulk_records_detail_fallback_and_optional_contests(self):
         base = "https://www.hackerrank.com/rest/contests"

@@ -53,6 +53,37 @@ class Adapter:
         return None
 
 
+class PublicArchiveAdapter(Adapter):
+    source_paused = False
+
+    def list_submissions(self):
+        try:
+            return list(self.history())
+        except HTTPError as error:
+            if not error.blocked_by and error.status not in (401, 403, 429):
+                raise
+            self.warn_once("history", f"public history unavailable ({error.blocked_by or error}); "
+                           "skipping this judge without writing partial history; will retry next run")
+            return []
+
+    def source(self, submission):
+        if self.source_paused:
+            return None
+        try:
+            return self.public_source(submission)
+        except HTTPError as error:
+            if error.blocked_by or error.status == 429:
+                self.source_paused = True
+                self.warn_once("source-paused", f"{error.blocked_by or error}; "
+                               "source downloads are paused for this run and will retry next time")
+            elif error.status in (302, 401, 403, 404):
+                self.warn_once("source", f"public source unavailable ({error}); "
+                               "inaccessible submissions will retry next run")
+            else:
+                raise
+            return None
+
+
 def unique_pages():
     seen = set()
 

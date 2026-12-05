@@ -3,10 +3,11 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from cp_sync.cli import main
 from cp_sync.config import Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
@@ -91,6 +92,48 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(self.execute(config, {"codeforces": [item]}, dry_run=True), 0)
         self.assertIn("Would archive public metadata for codeforces submission 1", output.getvalue())
         self.assertEqual(self.git.run("status", "--porcelain"), "")
+
+    def test_latest_modes_respect_date_filter_custom_paths_and_cli_dry_run(self):
+        settings = self.root / "settings.yml"
+        settings.write_text("""judges:
+  aizu:
+    handle: alice
+    since: 2023-11-14T22:13:20Z
+    mode: latest
+    path_template: solutions/{judge}/{problem_id}/{date}-{file}
+  library-checker:
+    handle: alice
+    mode: latest-per-language
+""")
+        records = {
+            "aizu": [
+                record("aizu", 1, 1699999999, problem_id="excluded"),
+                record("aizu", 2, 1700000000), record("aizu", 3, 1700000001, language="Python"),
+            ],
+            "library-checker": [
+                record("library-checker", 4, 1700000000),
+                record("library-checker", 5, 1700000005, language="C++23"),
+                record("library-checker", 6, 1700000002, language="Rust"),
+            ],
+        }
+        args = ["--config", str(settings), "--workspace", str(self.work)]
+        head = self.git.run("rev-parse", "HEAD")
+        factories = {name: (lambda _, items=items: FixtureAdapter(items))
+                     for name, items in records.items()}
+        with patch.dict("cp_sync.engine.ADAPTERS", factories):
+            self.assertEqual(main(args + ["--dry-run", "--push"]), 0)
+            self.assertEqual(self.git.run("rev-parse", "HEAD"), head)
+            self.assertEqual(self.git.run("status", "--porcelain"), "")
+            self.assertEqual(main(args), 0)
+        self.assertEqual(sorted(self.git.run("ls-files").splitlines()), [
+            ".cp-sync/state.json",
+            "platforms/library-checker/problem/solution-cpp.cpp",
+            "platforms/library-checker/problem/solution-rust.rs",
+            "solutions/aizu/problem/2023-11-14-solution.py",
+        ])
+        self.assertEqual(self.git.run("log", "--format=%s", "HEAD~3..HEAD").splitlines(), [
+            "[library-checker] Problem (5)", "[library-checker] Problem (6)", "[aizu] Problem (3)",
+        ])
 
     def test_best_replaces_managed_file_across_languages_only_with_a_better_result(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", mode="best")])
@@ -192,6 +235,24 @@ class EngineTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_cli_rejects_invalid_config_without_using_git_or_network(self):
+        cases = [
+            ("unknown: {handle: alice}", "unknown"),
+            ("yukicoder: {handle: 123}", "handle must be a string"),
+            ("aizu: {handle: alice, mode: unknown}", "mode must be one of"),
+            ("library-checker: {handle: alice, public_only: true}", "supported only for Codeforces"),
+            ("aizu: {handle: alice, since: invalid}", "must be an ISO date"),
+            ("dmoj: {handle: alice, credentials: {cookie: not-an-env-name}}", "environment variable names"),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.yml"
+            for entry, message in cases:
+                with self.subTest(entry=entry):
+                    path.write_text(f"judges:\n  {entry}\n")
+                    with redirect_stderr(io.StringIO()) as output:
+                        self.assertEqual(main(["--config", str(path)]), 1)
+                    self.assertIn(message, output.getvalue())
+
     def test_migration_example_parses_with_repository_variables(self):
         path = Path(__file__).resolve().parents[1] / "examples/competitive-programming.cp-sync.yml"
         with patch.dict(os.environ, {

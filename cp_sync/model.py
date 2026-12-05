@@ -30,7 +30,7 @@ def urlpart(value):
 
 
 LANGUAGES = (
-    ("cpp", "cpp", r"c\+\+|cpp|clang\+\+"),
+    ("cpp", "cpp", r"c\+\+|cpp|g\+\+|clang\+\+"),
     ("csharp", "cs", r"c#|csharp|mono"),
     ("python", "py", r"python|pypy|^py[23]?$"),
     ("javascript", "js", r"javascript|node\.js|^js(?:\d+)?$"),
@@ -46,6 +46,10 @@ LANGUAGES = (
     ("scala", "scala", r"scala"),
     ("haskell", "hs", r"haskell|^ghc"),
     ("ocaml", "ml", r"ocaml"),
+    ("d", "d", r"^d$|^ldc\d*\b"),
+    ("nim", "nim", r"^nim\b"),
+    ("lisp", "lisp", r"\blisp\b|^sbcl\b"),
+    ("crystal", "cr", r"crystal"),
     ("perl", "pl", r"perl"),
     ("lua", "lua", r"lua"),
     ("dart", "dart", r"dart"),

@@ -7,7 +7,10 @@ import yaml
 
 from .model import SyncError, timestamp
 
-JUDGES = ("leetcode", "codeforces", "atcoder", "hackerrank", "dmoj", "vnoj", "cses")
+JUDGES = (
+    "leetcode", "codeforces", "atcoder", "hackerrank", "dmoj", "vnoj", "cses",
+    "aizu", "library-checker", "yukicoder",
+)
 MODES = ("best", "latest", "all-accepted", "latest-per-language")
 DEFAULT_MESSAGE = "[{judge}] {problem_name} ({submission_id})"
 
