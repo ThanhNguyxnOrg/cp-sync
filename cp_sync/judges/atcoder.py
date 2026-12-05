@@ -3,6 +3,7 @@ from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from .base import Adapter
 
 INDEX = "https://kenkoooo.com/atcoder"
+SOURCE_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 
 
 class AtCoder(Adapter):
@@ -46,7 +47,7 @@ class AtCoder(Adapter):
         if self.source_host_blocked:
             return None
         try:
-            node = self.page(submission.url).select_one("#submission-code")
+            node = self.page(submission.url, headers={"User-Agent": SOURCE_USER_AGENT}).select_one("#submission-code")
         except HTTPError as error:
             if error.blocked_by or error.status == 429:
                 self.source_host_blocked = True
@@ -61,6 +62,15 @@ class AtCoder(Adapter):
         return node.get_text() if node else None
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, "#task-statement", metadata={
+        return self.read_statement(submission.problem_url,
+                                   "#task-statement .lang-en, #task-statement:not(:has(.lang-ja, .lang-en))",
+                                   metadata={
             "Limits": '#main-container p:-soup-contains("Time Limit:")',
         })
+
+    @staticmethod
+    def statement_from_page(page, url, selector, **kwargs):
+        for var in page.select(f":is({selector}) var"):
+            if not var.find_parent(("pre", "code")):
+                var["data-tex"] = var.get_text()
+        return Adapter.statement_from_page(page, url, selector, **kwargs)

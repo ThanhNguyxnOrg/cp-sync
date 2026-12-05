@@ -492,6 +492,22 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual(adapter.source(first), "if i < 2:\n    print(i)")
         self.assertIsNone(adapter.source(second))
 
+    def test_atcoder_renders_english_statement_math_and_multiline_samples(self):
+        base = "https://atcoder.jp/contests"
+        bilingual = f"{base}/arc232/tasks/arc232_a"
+        plain = f"{base}/cf17-final/tasks/cf17_final_i"
+        adapter = self.adapter("atcoder", [
+            (bilingual, (Path(__file__).parent / "fixtures" / "atcoder-bilingual-statement.html").read_text()),
+            (plain, '<div id="task-statement"><h3>Problem Statement</h3><p>Older statement.</p></div>'),
+        ])
+        statement = adapter.statement(SimpleNamespace(problem_url=bilingual))
+        self.assertEqual(statement.metadata, {"Limits": "Time Limit: 2 sec / Memory Limit: 1024 MiB"})
+        self.assertIn("### Problem Statement\n\nYou are given $L_i$ and $R_i$.", statement.body)
+        self.assertIn("### Sample Input 1\n\n```\n2\n1 4\n3 7\n```", statement.body)
+        self.assertIn("### Sample Output 1\n\n```\nYes\nNo\n```", statement.body)
+        self.assertNotIn("問題文", statement.body)
+        self.assertIn("Older statement.", adapter.statement(SimpleNamespace(problem_url=plain)).body)
+
     def test_dmoj_family_validates_page_and_reads_authenticated_plain_source(self):
         for name, origin in (("dmoj", "https://dmoj.ca"), ("vnoj", "https://oj.vnoi.info")):
             with self.subTest(name=name):
@@ -538,6 +554,16 @@ class AdaptersTest(unittest.TestCase):
             self.assertIsNone(adapter.source(SimpleNamespace(url="https://atcoder.jp/another")))
         self.assertIn("CloudFront block", output.getvalue())
         self.assertIn("retry next time", output.getvalue())
+
+    def test_atcoder_sends_a_browser_user_agent_for_submission_source(self):
+        url = "https://atcoder.jp/contests/abc300/submissions/501"
+
+        def check_source_request(request_url, kwargs):
+            self.assertEqual(request_url, url)
+            self.assertRegex(kwargs["headers"]["User-Agent"], r"^Mozilla/5\.0 .*Chrome/.*Safari/")
+
+        adapter = self.adapter("atcoder", [(check_source_request, '<pre id="submission-code">print(1)</pre>')])
+        self.assertEqual(adapter.source(SimpleNamespace(url=url)), "print(1)")
 
     def test_transport_recognizes_cloudflare_challenge_even_on_http_200(self):
         http = HTTP()
