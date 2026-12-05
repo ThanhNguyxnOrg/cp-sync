@@ -15,7 +15,7 @@ from cp_sync.presentation import submission_summary
 
 
 def response(text, mime="text/plain"):
-    return SimpleNamespace(text=text, headers={"Content-Type": mime})
+    return SimpleNamespace(text=text, headers={"Content-Type": mime}, status_code=200)
 
 
 def request(url, **fields):
@@ -77,6 +77,26 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(language(first.language)[1], "cpp")
         self.assertEqual(adapter.source(first), "int main() {}")
         self.assertIsNone(adapter.source(second))
+        self.assertFalse(adapter.http.responses)
+
+    def test_kattis_script_login_matches_cli_and_accepts_empty_200_body(self):
+        base = "https://open.kattis.com"
+
+        def login_request(url, kwargs):
+            self.assertEqual(url, base + "/login")
+            self.assertEqual(kwargs["method"], "POST")
+            self.assertEqual(kwargs["headers"], {"User-Agent": "kattis-cli-submit"})
+            self.assertEqual(list(kwargs["data"].items()), [
+                ("user", "Alice"), ("script", "true"), ("token", "trimmed-token"),
+            ])
+
+        adapter = self.adapter("kattis", [
+            (login_request, response("")),
+            (base + "/users/Alice", table(attrs='class="table2 double-rows"')),
+        ], handle=" Alice\n")
+        with patch.dict(os.environ, {"KATTIS_TOKEN": " trimmed-token\r\n"}), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(adapter.list_submissions(), [])
+        self.assertEqual(output.getvalue(), "")
         self.assertFalse(adapter.http.responses)
 
     def test_kattis_contest_problem_and_statement_format(self):
@@ -366,13 +386,15 @@ class ExperimentalAdaptersTest(unittest.TestCase):
                     self.assertFalse(adapter.http.responses)
 
     def test_kattis_rejected_login_and_spoj_unsafe_form_are_not_archived(self):
-        kattis = self.adapter("kattis", [("https://open.kattis.com/login", response("Login failed"))])
+        kattis = self.adapter("kattis", [
+            ("https://open.kattis.com/login", HTTPError("open.kattis.com", 403)),
+        ])
         spoj = self.adapter("spoj", [("https://www.spoj.com/login/",
                                      '<form id="login-form" action="https://elsewhere.test/login"></form>')])
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(kattis.list_submissions(), [])
             self.assertEqual(spoj.list_submissions(), [])
-        self.assertIn("script login rejected", output.getvalue())
+        self.assertIn("HTTP 403", output.getvalue())
         self.assertIn("unexpected SPOJ login target", output.getvalue())
         self.assertNotIn("fixture", output.getvalue())
 
