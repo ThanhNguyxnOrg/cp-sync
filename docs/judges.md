@@ -210,10 +210,10 @@ No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign
 
 Use [`scripts/import-once.ps1`](../scripts/import-once.ps1) if you only want to import existing submissions on your Windows machine. You do not need the daily workflow, a self-hosted runner, or repository secrets. The script installs cp-sync with browser support, opens a sign-in window, previews the import, and creates local commits. If you confirm publishing, it pushes a new `cp-sync/import-<yyyyMMdd-HHmmss>` branch and opens a pull request, not a direct push to the base branch.
 
-Install Python 3.11+ with the `py` launcher and Git for Windows, and configure your Git author name and email. Use this pinned script revision for the pull-request flow; older copies may push directly to the base branch. Replace the example repository and usernames before running:
+Install Python 3.11+ with the `py` launcher and Git for Windows, and configure your Git author name and email. Download the script from the stable `v1` tag and replace the example repository and usernames before running:
 
 ```powershell
-Invoke-WebRequest 'https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/9ae8204f61af069a804c1c2e8b0c1c7972eb129a/scripts/import-once.ps1' -OutFile import-once.ps1
+Invoke-WebRequest 'https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-sync/v1/scripts/import-once.ps1' -OutFile import-once.ps1
 powershell -ExecutionPolicy Bypass -File .\import-once.ps1 -Archive 'owner/archive-repo' -SpojHandle 'spoj-username' -VnojHandle 'vnoj-username'
 ```
 
