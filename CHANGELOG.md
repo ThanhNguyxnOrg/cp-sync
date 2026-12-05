@@ -40,3 +40,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - test: verify archived image assets in live sync ([fc6c186](https://github.com/ThanhNguyxnOrg/cp-sync/commit/fc6c186143284e8224c01cca7e37d0d6471e14b7))
 
+## [1.2.1] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- prefer accepted programs over plain-text answers ([687b235](https://github.com/ThanhNguyxnOrg/cp-sync/commit/687b235f9d0fdc666ef20d40eee30b4d640abeb4))
+
