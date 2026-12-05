@@ -555,6 +555,16 @@ class AdaptersTest(unittest.TestCase):
         self.assertIn("CloudFront block", output.getvalue())
         self.assertIn("retry next time", output.getvalue())
 
+    def test_atcoder_sends_a_browser_user_agent_for_submission_source(self):
+        url = "https://atcoder.jp/contests/abc300/submissions/501"
+
+        def check_source_request(request_url, kwargs):
+            self.assertEqual(request_url, url)
+            self.assertRegex(kwargs["headers"]["User-Agent"], r"^Mozilla/5\.0 .*Chrome/.*Safari/")
+
+        adapter = self.adapter("atcoder", [(check_source_request, '<pre id="submission-code">print(1)</pre>')])
+        self.assertEqual(adapter.source(SimpleNamespace(url=url)), "print(1)")
+
     def test_transport_recognizes_cloudflare_challenge_even_on_http_200(self):
         http = HTTP()
         with patch.object(http.session, "request", return_value=SimpleNamespace(

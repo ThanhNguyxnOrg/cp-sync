@@ -3,6 +3,7 @@ from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
 from .base import Adapter
 
 INDEX = "https://kenkoooo.com/atcoder"
+SOURCE_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 
 
 class AtCoder(Adapter):
@@ -46,7 +47,7 @@ class AtCoder(Adapter):
         if self.source_host_blocked:
             return None
         try:
-            node = self.page(submission.url).select_one("#submission-code")
+            node = self.page(submission.url, headers={"User-Agent": SOURCE_USER_AGENT}).select_one("#submission-code")
         except HTTPError as error:
             if error.blocked_by or error.status == 429:
                 self.source_host_blocked = True
