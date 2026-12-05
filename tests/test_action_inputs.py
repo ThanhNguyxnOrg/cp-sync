@@ -99,11 +99,20 @@ judges:
         metadata = yaml.safe_load((ROOT / "action.yml").read_text())
         step = metadata["runs"]["steps"][-1]
         workflow = (ROOT / "examples/sync.yml").read_text()
-        examples = yaml.safe_load(workflow)["jobs"]["sync"]["steps"][-1]["with"]
+        quick_start = yaml.safe_load(workflow)["jobs"]["sync"]["steps"][-1]
+        full_workflow = yaml.safe_load((ROOT / "examples/sync-all-judges.yml").read_text())
+        full_action = full_workflow["jobs"]["sync"]["steps"][-1]
+        examples = full_action["with"]
         guide = (ROOT / "docs/judges.md").read_text()
         readme = (ROOT / "README.md").read_text()
         self.assertEqual(re.search(r"```yaml\n(.*?)```", readme, re.S)[1], workflow)
         self.assertNotIn("config", examples)
+        for action in (quick_start, full_action):
+            self.assertEqual(action["uses"], "ThanhNguyxnOrg/cp-sync@v1.0.1")
+            self.assertEqual(action["name"], "Competitive Programming Sync")
+        quick_inputs = {f"{judge}-{suffix}" for judge in ("leetcode", "codeforces")
+                        for suffix in ("handle", *ACTION_CREDENTIALS[judge].values())}
+        self.assertEqual(quick_start["with"], {name: examples[name] for name in quick_inputs})
         for judge in JUDGES:
             extras = ACTION_CREDENTIALS.get(judge, {}).values()
             for suffix, namespace in [("handle", "vars"), *((suffix, "secrets") for suffix in extras)]:
@@ -113,6 +122,7 @@ judges:
                                  "${{ inputs." + name + " }}")
                 variable = re.fullmatch(r"\$\{\{ " + namespace + r"\.([A-Z_]+) \}\}", examples[name])[1]
                 self.assertIn(f"`{variable}`", guide)
+                self.assertIn(f"`{name}` → `{namespace}.{variable}`", readme)
 
     def test_migration_config_works_with_empty_action_inputs(self):
         workflow = yaml.safe_load((ROOT / "examples/competitive-programming.sync.yml").read_text())
