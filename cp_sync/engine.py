@@ -1,0 +1,277 @@
+import json
+import re
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+from string import Formatter
+
+from .judges import ADAPTERS
+from .model import SyncError, language, number, timestamp
+from .presentation import render_statement, solution_text
+
+LEETCODE_TEMPLATE = "platforms/leetcode/{problem_index}-{problem_slug}/{file}"
+CODEFORCES_TEMPLATE = "platforms/codeforces/contests/{contest_folder}/{problem_folder}/{file}"
+HACKERRANK_TEMPLATE = "platforms/hackerrank/{contest_id}/{problem_id}/{file}"
+DEFAULT_TEMPLATE = "platforms/{judge}/{problem_id}/{file}"
+STATS_START = "<!-- cp-sync:stats:start -->"
+STATS_END = "<!-- cp-sync:stats:end -->"
+
+
+def render(template, fields):
+    try:
+        for _, field, spec, conversion in Formatter().parse(template):
+            if field is not None and (field not in fields or spec or conversion):
+                raise ValueError
+        return template.format_map(fields)
+    except (ValueError, KeyError):
+        raise SyncError("invalid template; use only documented placeholders") from None
+
+
+def file_fields(submission, judge):
+    fields = submission.fields(judge.mode, judge.handle)
+    if judge.name == "leetcode":
+        fields["problem_slug"] = re.sub(
+            r"[^a-zA-Z0-9_-]", "", re.sub(r"\s", "-", submission.problem_name.lower())
+        ) or fields["problem_id"]
+        fields["problem_index"] = fields["problem_index"] or fields["problem_id"]
+    if judge.name == "codeforces":
+        def old_slug(text):
+            return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:70].strip("-") or "unknown"
+
+        fields["contest_folder"] = f"{fields['contest_id']}-{old_slug(submission.contest_name)}"
+        fields["problem_folder"] = f"{fields['problem_index'] or 'X'}-{old_slug(submission.problem_name)}"
+    else:
+        fields["contest_folder"] = fields["contest_id"]
+        fields["problem_folder"] = fields["problem_id"]
+    if judge.mode == "all-accepted":
+        fields["file"] = f"{fields['submission_id']}.{fields['ext']}"
+    else:
+        stem = f"solution-{fields['lang']}" if judge.mode == "latest-per-language" and judge.name != "leetcode" else "solution"
+        fields["file"] = f"{stem}.{fields['ext']}"
+    return fields
+
+
+def solution_path(fields, judge):
+    template = judge.path_template
+    if not template:
+        template = {
+            "leetcode": LEETCODE_TEMPLATE,
+            "codeforces": CODEFORCES_TEMPLATE,
+            "hackerrank": HACKERRANK_TEMPLATE,
+        }.get(judge.name, DEFAULT_TEMPLATE)
+    path = Path(render(template, fields))
+    if fields["verdict"] != "accepted":
+        path = path.with_name(f"{path.stem}-{fields['verdict']}{path.suffix}")
+    return path.as_posix()
+
+
+def rank(submission, mode):
+    sid = submission.submission_id
+    tie = [int(submission.submitted_at.timestamp()), int(sid) if sid.isdigit() else -1, sid]
+    if mode != "best":
+        return tie
+    score, runtime, memory = map(number, (submission.score, submission.runtime, submission.memory))
+    return [score if score is not None else -1,
+            -runtime if runtime is not None else -1e100,
+            -memory if memory is not None else -1e100, *tie]
+
+
+def group(submission, mode):
+    if mode == "all-accepted":
+        return submission.submission_id
+    parts = [submission.problem_id]
+    if submission.judge == "hackerrank":
+        parts.insert(0, submission.contest_id)
+    if mode == "latest-per-language":
+        parts.append(language(submission.language)[0])
+    if submission.verdict != "accepted":
+        parts.append(submission.verdict)
+    return json.dumps(parts, separators=(",", ":"))
+
+
+def select(submissions, judge, entries, existing_ids):
+    groups = {}
+    filters = {value.casefold() for value in judge.languages}
+    start = 1 if judge.mode == "best" else 0
+    for item in submissions:
+        if not judge.allows_verdict(item.verdict) or (judge.mode == "best" and item.verdict != "accepted"):
+            continue
+        lang, ext = language(item.language)
+        if filters and not filters.intersection((lang, ext, item.language.casefold())):
+            continue
+        if judge.since and item.submitted_at < judge.since:
+            continue
+        slot = group(item, judge.mode)
+        quality = rank(item, judge.mode)[start:]
+        current = entries.get(slot)
+        if current and quality <= current["rank"][start:]:
+            continue
+        if judge.mode == "all-accepted" and item.submission_id in existing_ids:
+            continue
+        if slot not in groups or quality > rank(groups[slot], judge.mode)[start:]:
+            groups[slot] = item
+    return sorted(groups.items(), key=lambda pair: rank(pair[1], "latest"))
+
+
+def load_state(path):
+    if not path.exists():
+        return {"version": 1, "archives": {}}
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if state["version"] == 1 and isinstance(state["archives"], dict):
+            return state
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise SyncError("archive state is invalid or was written by an unsupported version")
+
+
+def write_stats(path, state):
+    counts = Counter()
+    for archive in state["archives"].values():
+        for row in archive.values():
+            counts[row["judge"]] += 1
+    body = [
+        STATS_START, "## Competitive programming archive", "",
+        "| Judge | Archived solutions |", "| --- | ---: |",
+        *(f"| {judge} | {count} |" for judge, count in sorted(counts.items())), STATS_END,
+    ]
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    start = text.find(STATS_START)
+    end = text.find(STATS_END, max(0, start))
+    if start == -1 and end == -1:
+        text = text.rstrip() + ("\n\n" if text.strip() else "") + "\n".join(body) + "\n"
+    elif start >= 0 and end >= 0:
+        text = text[:start] + "\n".join(body) + text[end + len(STATS_END):]
+    else:
+        raise SyncError("stats README has incomplete cp-sync markers")
+    write(path, text)
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def previous_ids(tracked, judge):
+    if judge.name not in ("codeforces", "hackerrank"):
+        return set()
+    prefix = f"platforms/{judge.name}/"
+    depth = 6 if judge.name == "codeforces" else 5
+    return {Path(path).stem for path in tracked if path.startswith(prefix)
+            and len(Path(path).parts) == depth and Path(path).stem.isdigit()}
+
+
+def legacy_cutoff(git, prefix):
+    if not prefix:
+        return None
+    if git.run("rev-parse", "--is-shallow-repository").strip() == "true":
+        raise SyncError("legacy_commit_prefix requires full Git history (fetch-depth: 0)")
+    if git.command("rev-parse", "--verify", "HEAD").returncode:
+        return None
+    for record in git.run("log", "--format=%ct%x09%s").splitlines():
+        when, _, subject = record.partition("\t")
+        if subject.startswith(prefix):
+            return timestamp(when)
+    return None
+
+
+def run(git, config, *, dry_run=False, adapters=None):
+    dry_run = dry_run or config.dry_run
+    if not dry_run and any(judge.public_only for judge in config.judges):
+        raise SyncError("Codeforces public_only requires dry-run; sources are not fetched")
+    if not dry_run:
+        git.require_clean()
+    state_path = git.path(config.state_file)
+    stats = git.path(config.stats_readme) if config.stats_readme else None
+    if stats == state_path:
+        raise SyncError("state_file and stats_readme must be distinct")
+    state = load_state(state_path)
+    tracked = set(git.run("ls-files", "-z").rstrip("\0").split("\0"))
+    pending = []
+    for judge in config.judges:
+        adapter = (adapters or ADAPTERS)[judge.name](judge)
+        archive_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), judge.mode])
+        entries = state["archives"].setdefault(archive_key, {})
+        cutoff = legacy_cutoff(git, judge.legacy_commit_prefix)
+        candidates = select(adapter.list_submissions(), judge, entries, previous_ids(tracked, judge))
+        for slot, item in candidates:
+            pending.append((item, slot, judge, adapter, entries, cutoff))
+    pending.sort(key=lambda event: rank(event[0], "latest"))
+    counts = Counter()
+    statements = {}
+    writes = 0
+    for item, slot, judge, adapter, entries, cutoff in pending:
+        if judge.max_submissions and counts[judge.name] >= judge.max_submissions:
+            continue
+        if judge.public_only:
+            counts[judge.name] += 1
+            print(f"Would archive public metadata for {judge.name} submission {item.submission_id} (source not requested)")
+            continue
+        if hasattr(adapter, "details"):
+            item = adapter.details(item)
+        else:
+            item = replace(item, code=adapter.source(item))
+        fields = file_fields(item, judge)
+        relative = solution_path(fields, judge)
+        solution = git.path(relative)
+        current = entries.get(slot)
+        old = git.path(current["path"]) if current else None
+        if solution in (state_path, stats):
+            raise SyncError("solution path overlaps a state or stats file")
+        allow_legacy = cutoff and relative in tracked and old is None and item.verdict == "accepted"
+        if allow_legacy and item.submitted_at <= cutoff:
+            continue
+        if solution.exists() and solution != old and not allow_legacy:
+            if judge.mode == "all-accepted" and item.code and solution.read_text(encoding="utf-8").rstrip("\n") in (
+                item.code.rstrip("\n"), solution_text(item, judge.solution_header).rstrip("\n"),
+            ):
+                continue
+            raise SyncError(f"refusing to overwrite an existing archive path: {relative}")
+        if not item.code or not item.code.strip():
+            print(f"{judge.name}: source unavailable for {item.submission_id}; will retry later")
+            continue
+        message = render(judge.commit_message, fields).strip()
+        if not message:
+            raise SyncError("commit message cannot be empty")
+        statement = None
+        if judge.write_statement:
+            statement = git.path(str(Path(relative).with_name("README.md")))
+            if statement in (solution, state_path, stats):
+                raise SyncError("problem statement overlaps another archive file")
+        counts[judge.name] += 1
+        print(f"{'Would archive' if dry_run else 'Archiving'} {relative}")
+        if dry_run:
+            continue
+        text = None
+        if statement and not statement.exists():
+            key = (adapter, item.problem_url)
+            if key not in statements:
+                try:
+                    statements[key] = item.statement or adapter.statement(item)
+                except SyncError as error:
+                    print(f"WARNING: {judge.name}: problem statement unavailable ({error}); archiving source only")
+                    statements[key] = None
+            if statements[key]:
+                text = render_statement(item, statements[key])
+        paths = {relative, config.state_file}
+        if old and old != solution and old.exists():
+            if old in (state_path, stats):
+                raise SyncError("existing archive state points at a state or stats file")
+            old.unlink()
+            paths.add(current["path"])
+        if statement and text:
+            write(statement, text)
+            paths.add(statement.relative_to(git.root).as_posix())
+        entries[slot] = {
+            "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
+            "judge": judge.name,
+        }
+        write(solution, solution_text(item, judge.solution_header))
+        write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
+        if stats:
+            write_stats(stats, state)
+            paths.add(config.stats_readme)
+        git.commit(message, sorted(paths), item.submitted_at.isoformat(), config)
+        writes += 1
+    print(f"{'Would archive' if dry_run else 'Archived'} {sum(counts.values())} submission(s)")
+    return writes

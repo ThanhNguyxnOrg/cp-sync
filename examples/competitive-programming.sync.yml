@@ -1,0 +1,40 @@
+name: Competitive Programming Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview without committing
+        type: boolean
+        default: true
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: coding-solutions-sync-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - uses: ThanhNguyxnOrg/cp-sync@v1
+        with:
+          config: cp-sync.yml
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        env:
+          LEETCODE_HANDLE: ${{ vars.LEETCODE_HANDLE }}
+          LEETCODE_SESSION: ${{ secrets.LEETCODE_SESSION }}
+          LEETCODE_CSRF_TOKEN: ${{ secrets.LEETCODE_CSRF_TOKEN }}
+          CF_HANDLE: ${{ vars.CF_HANDLE }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CF_API_SECRET: ${{ secrets.CF_API_SECRET }}
+          HR_USERNAME: ${{ vars.HR_USERNAME }}
+          HR_COOKIE: ${{ secrets.HR_COOKIE }}

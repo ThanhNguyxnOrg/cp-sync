@@ -1,0 +1,113 @@
+from dataclasses import replace
+
+from ..http import HTTPError
+from ..model import (
+    ProblemStatement,
+    Submission,
+    SyncError,
+    normalize_verdict,
+    number,
+    timestamp,
+    urlpart,
+)
+from .base import Adapter, unique_pages
+
+
+class LeetCode(Adapter):
+    base_url = "https://leetcode.com"
+
+    def __init__(self, config, http=None):
+        super().__init__(config, http)
+        session = config.secret("session", "LEETCODE_SESSION")
+        csrf = config.secret("csrf", "LEETCODE_CSRF_TOKEN")
+        self.headers = {
+            "Cookie": f"csrftoken={csrf}; LEETCODE_SESSION={session}",
+            "x-csrftoken": csrf, "Origin": self.base, "Referer": self.base + "/",
+        }
+
+    def graphql(self, query, **variables):
+        payload = self.json("/graphql/", json={"query": query, "variables": variables})
+        if payload.get("errors") or not isinstance(payload.get("data"), dict):
+            raise SyncError("leetcode: GraphQL rejected the request; check session and CSRF")
+        return payload["data"]
+
+    def list_submissions(self):
+        user = self.graphql("query { userStatus { username isSignedIn } }")["userStatus"]
+        if not user.get("isSignedIn") or str(user.get("username")).casefold() != self.handle.casefold():
+            raise SyncError("leetcode: session does not belong to the configured handle")
+        offset = 0
+        check = unique_pages()
+        while True:
+            page = self.graphql(
+                "query ($offset: Int!, $limit: Int!) { submissionList(offset: $offset, limit: $limit) "
+                "{ hasNext submissions { id title titleSlug lang timestamp statusDisplay runtime memory } } }",
+                offset=offset, limit=20,
+            )["submissionList"]
+            batch = page["submissions"]
+            if batch or page["hasNext"]:
+                check(batch)
+            for item in batch:
+                date = timestamp(item["timestamp"])
+                if self.config.since and date < self.config.since:
+                    return
+                verdict = normalize_verdict(item["statusDisplay"])
+                if not self.config.allows_verdict(verdict):
+                    continue
+                problem = urlpart(item["titleSlug"])
+                sid = str(item["id"])
+                yield Submission(
+                    self.config.name, sid, item["titleSlug"], item["title"], date, item["lang"],
+                    f"{self.base}/submissions/detail/{urlpart(sid)}/", f"{self.base}/problems/{problem}/",
+                    runtime=self.metric(item.get("runtime"), "ms"),
+                    memory=self.metric(item.get("memory"), "MB"),
+                    verdict=verdict,
+                )
+            if not page["hasNext"]:
+                return
+            offset += len(batch)
+
+    @staticmethod
+    def metric(value, unit):
+        return number(str(value).removesuffix(unit).strip())
+
+    def details(self, submission):
+        try:
+            details = self.graphql(
+                "query ($id: Int!) { submissionDetails(submissionId: $id) { code question { questionId } } }",
+                id=int(submission.submission_id),
+            )["submissionDetails"]
+        except HTTPError as error:
+            if error.status == 403:
+                return submission
+            raise
+        if not details:
+            return submission
+        question_id = (details.get("question") or {}).get("questionId")
+        return replace(
+            submission, code=details.get("code"),
+            problem_index=str(question_id).zfill(4) if question_id else "",
+        )
+
+    def statement(self, submission):
+        if self.statements_paused:
+            return None
+        try:
+            data = self.graphql(
+                "query ($slug: String!) { question(titleSlug: $slug) { content difficulty topicTags { name } } }",
+                slug=submission.problem_id,
+            )
+        except HTTPError as error:
+            if error.blocked_by or error.status == 429:
+                self.statements_paused = True
+                self.warn_once("statements", f"{error.blocked_by or error}; deferring remaining statement requests")
+                return None
+            if error.status in (401, 403, 404):
+                return None
+            raise
+        question = data.get("question") or {}
+        if not question.get("content"):
+            return None
+        return ProblemStatement(question["content"], {
+            "Difficulty": question.get("difficulty", ""),
+            "Tags": ", ".join(tag["name"] for tag in question.get("topicTags") or [] if tag.get("name")),
+        })

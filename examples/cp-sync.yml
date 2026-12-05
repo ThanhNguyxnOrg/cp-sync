@@ -1,0 +1,13 @@
+# Optional advanced configuration. The example workflow supplies handles and credentials.
+defaults:
+  mode: all-accepted
+  max_submissions: 100
+
+# To override a judge's defaults, add it here and set its repository handle variable.
+# judges:
+#   leetcode:
+#     mode: latest-per-language
+#     write_statement: true
+
+# For standalone CLI use, also set a handle (or handle_env) under each judge you use.
+# stats_readme: README.md

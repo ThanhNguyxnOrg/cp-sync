@@ -1,0 +1,61 @@
+name: Sync competitive programming submissions
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview without committing
+        type: boolean
+        default: true
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: coding-solutions-sync-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - uses: ThanhNguyxnOrg/cp-sync@v1
+        with:
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          mode: ${{ vars.CP_SYNC_MODE }}
+          path-template: ${{ vars.CP_SYNC_PATH_TEMPLATE }}
+          verdicts: ${{ vars.CP_SYNC_VERDICTS }}
+          statements: ${{ vars.CP_SYNC_STATEMENTS }}
+          solution-header: ${{ vars.CP_SYNC_SOLUTION_HEADER }}
+          leetcode-handle: ${{ vars.LEETCODE_HANDLE }}
+          leetcode-session: ${{ secrets.LEETCODE_SESSION }}
+          leetcode-csrf-token: ${{ secrets.LEETCODE_CSRF_TOKEN }}
+          codeforces-handle: ${{ vars.CF_HANDLE }}
+          codeforces-api-key: ${{ secrets.CF_API_KEY }}
+          codeforces-api-secret: ${{ secrets.CF_API_SECRET }}
+          atcoder-handle: ${{ vars.ATCODER_HANDLE }}
+          hackerrank-handle: ${{ vars.HR_USERNAME }}
+          hackerrank-cookie: ${{ secrets.HR_COOKIE }}
+          dmoj-handle: ${{ vars.DMOJ_HANDLE }}
+          dmoj-cookie: ${{ secrets.DMOJ_COOKIE }}
+          vnoj-handle: ${{ vars.VNOJ_HANDLE }}
+          vnoj-cookie: ${{ secrets.VNOJ_COOKIE }}
+          cses-handle: ${{ vars.CSES_HANDLE }}
+          cses-cookie: ${{ secrets.CSES_COOKIE }}
+          aizu-handle: ${{ vars.AIZU_HANDLE }}
+          library-checker-handle: ${{ vars.LIBRARY_CHECKER_HANDLE }}
+          yukicoder-handle: ${{ vars.YUKICODER_HANDLE }}
+          kattis-handle: ${{ vars.KATTIS_HANDLE }}
+          kattis-token: ${{ secrets.KATTIS_TOKEN }}
+          timus-handle: ${{ vars.TIMUS_HANDLE }}
+          timus-password: ${{ secrets.TIMUS_PASSWORD }}
+          spoj-handle: ${{ vars.SPOJ_HANDLE }}
+          spoj-password: ${{ secrets.SPOJ_PASSWORD }}
+          codechef-handle: ${{ vars.CODECHEF_HANDLE }}
+          codechef-cookie: ${{ secrets.CODECHEF_COOKIE }}

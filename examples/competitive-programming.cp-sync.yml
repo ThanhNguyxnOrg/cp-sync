@@ -1,0 +1,20 @@
+defaults:
+  max_submissions: 150
+
+judges:
+  leetcode:
+    handle_env: LEETCODE_HANDLE
+    mode: latest-per-language
+    legacy_commit_prefix: '[LeetCode Archive Sync]'
+    path_template: platforms/leetcode/{problem_index}-{problem_slug}/solution.{ext}
+    commit_message: '[cp-sync: LeetCode] {problem_name} (submission {submission_id})'
+    write_statement: true
+  codeforces:
+    handle_env: CF_HANDLE
+    mode: all-accepted
+    commit_message: '[Codeforces] {contest_slug} - {problem_index}. {problem_name} (submission {submission_id})'
+  hackerrank:
+    handle_env: HR_USERNAME
+    mode: all-accepted
+    contests: [projecteuler]
+    commit_message: '[HackerRank] {contest_id} - {problem_name} (submission {submission_id})'

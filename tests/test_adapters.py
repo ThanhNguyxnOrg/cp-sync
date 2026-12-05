@@ -1,0 +1,471 @@
+import hashlib
+import io
+import os
+import unittest
+from contextlib import redirect_stdout
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from cp_sync.config import JudgeConfig
+from cp_sync.http import HTTP, HTTPError
+from cp_sync.judges import ADAPTERS
+from cp_sync.judges.atcoder import INDEX
+from cp_sync.model import SyncError, language, timestamp
+
+
+class FixtureHTTP:
+    def __init__(self, *responses):
+        self.responses = list(responses)
+
+    def next(self, url, kwargs):
+        expected, response = self.responses.pop(0)
+        if callable(expected):
+            expected(url, kwargs)
+        else:
+            assert expected == url, (expected, url)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    def json(self, url, **kwargs):
+        return self.next(url, kwargs)
+
+    def text(self, url, **kwargs):
+        return self.next(url, kwargs)
+
+    def request(self, method, url, **kwargs):
+        assert method == "GET"
+        return self.next(url, kwargs)
+
+
+class AdaptersTest(unittest.TestCase):
+    def adapter(self, name, fixtures, **kwargs):
+        with patch.dict(os.environ, {
+            "LEETCODE_SESSION": "sample-session", "LEETCODE_CSRF_TOKEN": "sample-csrf",
+            "DMOJ_COOKIE": "sessionid=sample", "VNOJ_COOKIE": "sessionid=sample",
+            "HR_COOKIE": "sample", "CSES_COOKIE": "PHPSESSID=sample",
+        }):
+            return ADAPTERS[name](JudgeConfig(name, handle="alice", **kwargs), FixtureHTTP(*fixtures))
+
+    def test_aizu_history_pagination_and_public_review(self):
+        base = "https://onlinejudge.u-aizu.ac.jp/api"
+        first = {"judgeId": 7, "userId": "Alice", "problemId": "0001", "status": 4,
+                 "submissionDate": 1700000000123, "language": "C++23", "cpuTime": 0, "memory": 35}
+        review = {"judgeId": 7, "userId": "Alice", "problemId": "0001",
+                  "policy": "public", "sourceCode": "// fixture"}
+
+        def page(index):
+            def check(url, kwargs):
+                self.assertEqual(url, base + "/submission_records/users/alice")
+                self.assertEqual(kwargs["params"], {"page": index, "size": 2})
+                self.assertEqual(kwargs["headers"], {})
+            return check
+
+        adapter = self.adapter("aizu", [
+            (page(0), [first, first | {"judgeId": 6, "status": 1}]),
+            (page(1), [first | {"judgeId": 5, "userId": "someone-else"}]),
+            (base + "/reviews/7", review | {"policy": "private"}),
+            (base + "/reviews/7", review | {"problemId": "0002"}),
+            (base + "/reviews/7", review),
+        ])
+        adapter.page_size = 2
+        item, = adapter.list_submissions()
+        self.assertEqual((item.submitted_at, item.runtime, language(item.language)),
+                         (timestamp(1700000000), 0, ("cpp", "cpp")))
+        self.assertIsNone(adapter.source(item))
+        self.assertIsNone(adapter.source(item))
+        self.assertEqual(adapter.source(item), "// fixture")
+        self.assertFalse(adapter.http.responses)
+
+    def test_library_checker_offsets_and_source_identity(self):
+        base = "https://v3.api.judge.yosupo.jp/submissions"
+        first = {"id": 25, "problem_name": "aplusb", "problem_title": "A + B",
+                 "user_name": "alice", "status": "AC", "lang": "rust", "time": 0.001, "memory": 128,
+                 "submission_time": "2025-05-04T11:10:24.476191Z"}
+
+        def page(skip):
+            def check(url, kwargs):
+                self.assertEqual(url, base)
+                self.assertEqual(kwargs["params"], {
+                    "user": "alice", "status": "AC", "order": "-id", "limit": 100, "skip": skip,
+                })
+                self.assertEqual(kwargs["headers"], {})
+            return check
+
+        adapter = self.adapter("library-checker", [
+            (page(0), {"count": 3, "submissions": [first, first | {"id": 24, "user_name": "bob"}]}),
+            (page(2), {"count": 3, "submissions": [first | {"id": 23, "status": "WA"}]}),
+            (base + "/25", {"overview": first | {"id": 26}, "source": "mismatch"}),
+            (base + "/25", {"overview": first, "source": "fn main() {}"}),
+        ])
+        item, = adapter.list_submissions()
+        self.assertEqual(item.submitted_at.isoformat(), "2025-05-04T11:10:24+00:00")
+        self.assertEqual(language(item.language), ("rust", "rs"))
+        self.assertIsNone(adapter.source(item))
+        self.assertEqual(adapter.source(item), "fn main() {}")
+        self.assertFalse(adapter.http.responses)
+
+    def test_yukicoder_filtered_pages_japan_time_and_raw_source(self):
+        base = "https://yukicoder.me"
+
+        def cell_row(sid, owner=123, verdict="AC"):
+            return f"""<tr><td class="col-id"><a href="/submissions/{sid}">{sid}</a></td>
+            <td class="time col-date">2025-05-04 18:00:00</td>
+            <td class="table_username col-user"><a href="/users/{owner}">alice</a></td>
+            <td class="col-problem"><a href="/problems/no/17">No.17 Example</a></td>
+            <td class="col-lang">C++23</td><td class="col-status"><span>{verdict}</span></td>
+            <td class="col-score">300</td><td class="col-runtime">9 ms</td></tr>"""
+
+        def page(index):
+            def check(url, kwargs):
+                self.assertEqual(url, base + "/submissions")
+                self.assertEqual(kwargs["params"], {"submitter": "123", "status": "AC", "page": index})
+            return check
+
+        table = '<table class="table submissions-table">{}</table>'
+        adapter = ADAPTERS["yukicoder"](JudgeConfig("yukicoder", handle="123"), FixtureHTTP(
+            (page(1), table.format(cell_row(3) + cell_row(2, owner=99))
+             + '<a href="/submissions?submitter=123&amp;page=2&amp;status=AC">next</a>'),
+            (page(2), table.format(cell_row(1, verdict="WA"))),
+            (base + "/submissions/3/source", SimpleNamespace(headers={"Content-Type": "text/html"}, text="login")),
+            (base + "/submissions/3/source", SimpleNamespace(headers={"Content-Type": "text/plain"},
+                                                             text="// source")),
+        ))
+        item, = adapter.list_submissions()
+        self.assertEqual((item.problem_id, item.score, item.runtime), ("17", 300, 9))
+        self.assertEqual(item.submitted_at.isoformat(), "2025-05-04T09:00:00+00:00")
+        self.assertEqual(language(item.language), ("cpp", "cpp"))
+        self.assertIsNone(adapter.source(item))
+        self.assertEqual(adapter.source(item), "// source")
+        self.assertFalse(adapter.http.responses)
+        adapter.http = FixtureHTTP((page(1), table.format("<tr><th>ID</th></tr>")))
+        self.assertEqual(adapter.list_submissions(), [])
+
+    def test_public_adapters_defer_restricted_or_rate_limited_history_and_source(self):
+        for name, path, detail in [
+            ("aizu", "/api/submission_records/users/alice", "/api/reviews/1"),
+            ("library-checker", "/submissions", "/submissions/1"),
+            ("yukicoder", "/submissions", "/submissions/1/source"),
+        ]:
+            for status, block in [(401, None), (403, None), (429, None), (403, "Cloudflare challenge")]:
+                with self.subTest(judge=name, status=status, block=block):
+                    cls = ADAPTERS[name]
+                    err = HTTPError("public.example", status, block)
+                    adapter = cls(JudgeConfig(name, handle="123" if name == "yukicoder" else "alice"),
+                                  FixtureHTTP((cls.base_url + path, err), (cls.base_url + detail, err)))
+                    item = SimpleNamespace(submission_id="1")
+                    with redirect_stdout(io.StringIO()) as output:
+                        self.assertEqual(adapter.list_submissions(), [])
+                        self.assertIsNone(adapter.source(item))
+                        if block or status == 429:
+                            self.assertIsNone(adapter.source(item))
+                    self.assertIn("without writing partial history", output.getvalue())
+                    self.assertIn(block or f"HTTP {status}", output.getvalue())
+                    self.assertFalse(adapter.http.responses)
+
+    def test_codeforces_gym_uses_contest_metadata_and_gym_links(self):
+        base = "https://codeforces.com"
+        item = {"id": 55, "contestId": 100001, "creationTimeSeconds": 1700000000, "verdict": "OK",
+                "author": {"members": [{"handle": "alice"}]}, "programmingLanguage": "GNU C++20",
+                "problem": {"index": "A", "name": "Gym Sample"}}
+        adapter = self.adapter("codeforces", [
+            (base + "/api/contest.list", {"status": "OK", "result": []}),
+            (base + "/api/contest.list", {"status": "OK", "result": [
+                {"id": 100001, "phase": "FINISHED", "name": "Gym round"},
+            ]}),
+            (base + "/api/user.status", {"status": "OK", "result": [item]}),
+        ], public_only=True)
+        submission, = list(adapter.list_submissions())
+        self.assertEqual(submission.contest_name, "Gym round")
+        self.assertEqual(submission.url, base + "/gym/100001/submission/55")
+        self.assertEqual(submission.problem_url, base + "/gym/100001/problem/A")
+
+    def test_language_extensions_for_judge_labels(self):
+        for label, ext in [
+            ("C++23", "cpp"), ("G++ 13.2 x64", "cpp"), ("cpp", "cpp"), ("C17", "c"),
+            ("PYPY3", "py"), ("Python 3 (PyPy)", "py"), ("GHC", "hs"), ("Java 1.8", "java"),
+            ("rust", "rs"), ("Free Pascal", "pas"), ("kotlin", "kt"), ("unknown_42", "txt"),
+            ("d", "d"), ("LDC2", "d"), ("nim", "nim"), ("lisp", "lisp"), ("crystal", "cr"),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(language(label)[1], ext)
+
+    def leetcode(self, signed_in="alice"):
+        graphql = "https://leetcode.com/graphql/"
+
+        def validate(url, kwargs):
+            self.assertEqual(url, graphql)
+            self.assertEqual(kwargs["headers"]["x-csrftoken"], "sample-csrf")
+            self.assertIn("LEETCODE_SESSION=sample-session", kwargs["headers"]["Cookie"])
+            self.assertIn("userStatus", kwargs["json"]["query"])
+
+        return self.adapter("leetcode", [
+            (validate, {"data": {"userStatus": {"username": signed_in, "isSignedIn": True}}}),
+            (graphql, {"data": {"submissionList": {"hasNext": True, "submissions": [
+                {"id": "012", "title": "Two Sum", "titleSlug": "two-sum", "lang": "cpp",
+                 "timestamp": "1700000002", "statusDisplay": "Accepted", "runtime": "2 ms",
+                 "memory": "5.4 MB"},
+                {"id": "011", "title": "Two Sum", "titleSlug": "two-sum", "lang": "cpp",
+                 "timestamp": "1700000001", "statusDisplay": "Wrong Answer"},
+            ]}}}),
+            (graphql, {"data": {"submissionList": {"hasNext": False, "submissions": []}}}),
+            (graphql, {"data": {"submissionDetails": {"code": "return 2;", "question": {"questionId": "1"}}}}),
+            (graphql, {"data": {"question": {"content": "<p>Description</p>", "difficulty": "Easy",
+                                            "topicTags": [{"name": "Array"}]}}}),
+        ])
+
+    def test_leetcode_auth_list_source_and_statement(self):
+        adapter = self.leetcode()
+        item, = list(adapter.list_submissions())
+        self.assertEqual((item.problem_id, item.runtime, item.memory), ("two-sum", 2.0, 5.4))
+        item = adapter.details(item)
+        self.assertEqual((item.problem_index, item.code), ("0001", "return 2;"))
+        statement = adapter.statement(item)
+        self.assertEqual(statement.body, "<p>Description</p>")
+        self.assertEqual(statement.metadata, {"Difficulty": "Easy", "Tags": "Array"})
+        self.assertFalse(adapter.http.responses)
+
+    def test_leetcode_returns_selected_non_accepted_verdicts(self):
+        adapter = self.leetcode()
+        adapter.config.verdicts = ("wrong_answer",)
+        item, = adapter.list_submissions()
+        self.assertEqual((item.submission_id, item.verdict), ("011", "wrong_answer"))
+
+    def test_leetcode_rejects_another_account_before_listing(self):
+        with self.assertRaisesRegex(SyncError, "configured handle"):
+            list(self.leetcode("bob").list_submissions())
+
+    def test_codeforces_uses_signed_sources_and_defers_active_contests(self):
+        base = "https://codeforces.com/api"
+
+        def args(url, kwargs):
+            self.assertEqual(url, f"{base}/user.status")
+            params = kwargs["params"].copy()
+            sig = params.pop("apiSig")
+            query = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+            checksum = hashlib.sha512(f"{sig[:6]}/user.status?{query}#sample-secret".encode()).hexdigest()
+            self.assertEqual(sig[6:], checksum)
+            self.assertEqual(params["includeSources"], "true")
+
+        submission = {
+            "id": 5, "contestId": 10, "creationTimeSeconds": 1700000000,
+            "verdict": "OK", "author": {"members": [{"handle": "Alice"}]},
+            "programmingLanguage": "PyPy 3", "sourceBase64": "cHJpbnQoMSk=",
+            "problem": {"index": "A", "name": "Example"},
+        }
+        adapter = self.adapter("codeforces", [
+            (f"{base}/contest.list", {"status": "OK", "result": [
+                {"id": 10, "phase": "FINISHED", "name": "Round 10"}, {"id": 11, "phase": "CODING"},
+            ]}),
+            (f"{base}/contest.list", {"status": "OK", "result": []}),
+            (args, {"status": "OK", "result": [
+                submission, submission | {"id": 6, "contestId": 11},
+                submission | {"id": 7, "verdict": "WRONG_ANSWER"},
+            ]}),
+        ])
+        with patch.dict(os.environ, {"CF_API_KEY": "sample-key", "CF_API_SECRET": "sample-secret"}):
+            item, = list(adapter.list_submissions())
+        self.assertEqual((item.problem_id, item.contest_name, item.code), ("10-A", "Round 10", "print(1)"))
+        self.assertFalse(adapter.http.responses)
+
+    def test_codeforces_public_preview_does_not_send_credentials_or_request_source(self):
+        base = "https://codeforces.com/api"
+
+        def public(url, kwargs):
+            self.assertEqual(url, f"{base}/user.status")
+            self.assertEqual(kwargs["params"], {"handle": "alice", "from": 1, "count": 1000})
+
+        adapter = self.adapter("codeforces", [
+            (f"{base}/contest.list", {"status": "OK", "result": []}),
+            (f"{base}/contest.list", {"status": "OK", "result": []}),
+            (public, {"status": "OK", "result": [{
+                "id": 5, "contestId": 10, "creationTimeSeconds": 1700000000, "verdict": "OK",
+                "author": {"members": [{"handle": "alice"}]}, "programmingLanguage": "GNU C++20",
+                "problem": {"index": "A", "name": "Sample"}, "sourceCode": "Unexpected source",
+            }]}),
+        ], public_only=True)
+        submission, = list(adapter.list_submissions())
+        self.assertIsNone(submission.code)
+
+    def test_atcoder_overlaps_inclusive_cursor_and_reads_public_source(self):
+        submissions = INDEX + "/atcoder-api/v3/user/submissions"
+        item = {
+            "id": 501, "epoch_second": 1700000500, "user_id": "alice",
+            "result": "AC", "contest_id": "abc300", "problem_id": "abc300_a",
+            "language": "Python (CPython 3.11.4)", "execution_time": 16,
+        }
+        full = [item | {"id": i, "result": "WA", "epoch_second": 1700000000 + i}
+                for i in range(1, 500)] + [item]
+
+        def check_cursor(url, kwargs):
+            self.assertEqual(url, submissions)
+            self.assertEqual(kwargs["params"]["from_second"], item["epoch_second"])
+
+        adapter = self.adapter("atcoder", [
+            (INDEX + "/resources/problems.json", [{"id": "abc300_a", "name": "N-choice question"}]),
+            (submissions, full),
+            (check_cursor, [item, item | {"id": 502, "epoch_second": 1700000501}]),
+            ("https://atcoder.jp/contests/abc300/submissions/501",
+             '<pre id="submission-code">if i &lt; 2:\n    print(i)</pre>'),
+            ("https://atcoder.jp/contests/abc300/submissions/502", HTTPError("atcoder.jp", 403)),
+        ])
+        first, second = list(adapter.list_submissions())
+        self.assertEqual(first.problem_name, "N-choice question")
+        self.assertEqual(adapter.source(first), "if i < 2:\n    print(i)")
+        self.assertIsNone(adapter.source(second))
+
+    def test_dmoj_family_validates_page_and_reads_authenticated_plain_source(self):
+        for name, origin in (("dmoj", "https://dmoj.ca"), ("vnoj", "https://oj.vnoi.info")):
+            with self.subTest(name=name):
+                item = {"id": 120, "user": "alice", "result": "AC", "problem": "aplusb",
+                        "date": "2025-01-02T13:00:00+07:00", "language": "PY3", "contest": None}
+
+                def next_page(url, kwargs):
+                    self.assertEqual(url, origin + "/api/v2/submissions")
+                    self.assertEqual(kwargs["params"], {"page": 2, "result": "AC", "user": "alice"})
+
+                adapter = self.adapter(name, [
+                    (origin + "/api/v2/submissions", {"data": {
+                        "page_index": 1, "has_more": True, "objects": [item | {"id": 119, "user": "bob"}],
+                    }}),
+                    (next_page, {"data": {"page_index": 2, "has_more": False, "objects": [item]}}),
+                    (origin + "/src/120/raw", SimpleNamespace(
+                        headers={"Content-Type": "text/plain; charset=UTF-8"}, text="print(3)"
+                    )),
+                ])
+                solution, = list(adapter.list_submissions())
+                self.assertEqual(solution.submitted_at, datetime(2025, 1, 2, 6, tzinfo=UTC))
+                self.assertEqual(adapter.source(solution), "print(3)")
+
+    def test_vnoj_discards_partial_history_when_cloudflare_challenges_a_later_page(self):
+        origin = "https://oj.vnoi.info"
+        adapter = self.adapter("vnoj", [
+            (origin + "/api/v2/submissions", {"data": {"page_index": 1, "has_more": True, "objects": [
+                {"id": 120, "user": "alice", "result": "AC", "problem": "aplusb",
+                 "date": "2025-01-02T13:00:00+07:00", "language": "PY3", "contest": None},
+            ]}}),
+            (origin + "/api/v2/submissions", HTTPError("oj.vnoi.info", 403, "Cloudflare challenge")),
+        ])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(list(adapter.list_submissions()), [])
+        self.assertIn("Cloudflare challenge", output.getvalue())
+        self.assertIn("will retry next run", output.getvalue())
+
+    def test_atcoder_pauses_source_requests_after_cloudfront_block(self):
+        adapter = self.adapter("atcoder", [
+            ("https://atcoder.jp/submission", HTTPError("atcoder.jp", 403, "CloudFront block")),
+        ])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertIsNone(adapter.source(SimpleNamespace(url="https://atcoder.jp/submission")))
+            self.assertIsNone(adapter.source(SimpleNamespace(url="https://atcoder.jp/another")))
+        self.assertIn("CloudFront block", output.getvalue())
+        self.assertIn("retry next time", output.getvalue())
+
+    def test_transport_recognizes_cloudflare_challenge_even_on_http_200(self):
+        http = HTTP()
+        with patch.object(http.session, "request", return_value=SimpleNamespace(
+                status_code=200, headers={"CF-Mitigated": "challenge"})):
+            with self.assertRaises(HTTPError) as raised:
+                http.json("https://oj.vnoi.info/api/v2/submissions")
+            self.assertEqual(raised.exception.blocked_by, "Cloudflare challenge")
+
+    def test_transport_retries_429_and_honors_retry_after(self):
+        http = HTTP(interval=0)
+        limited = SimpleNamespace(status_code=429, headers={"Retry-After": "7"})
+        ok = SimpleNamespace(status_code=200, headers={}, json=lambda: {"ok": True})
+        with patch.object(http.session, "request", side_effect=[limited, limited, ok]) as request, \
+                patch("cp_sync.http.time.sleep") as sleep:
+            self.assertEqual(http.json("https://fixture.test/"), {"ok": True})
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual(sum(call.args == (7,) for call in sleep.call_args_list), 2)
+
+    def test_authenticated_adapters_reject_inaccessible_history(self):
+        for name, url in [
+            ("leetcode", "https://leetcode.com/graphql/"),
+            ("codeforces", "https://codeforces.com/api/contest.list"),
+            ("hackerrank", "https://www.hackerrank.com/rest/contests/master/hackers/alice/profile"),
+            ("dmoj", "https://dmoj.ca/api/v2/submissions"),
+            ("cses", "https://cses.fi/problemset/list/"),
+        ]:
+            with self.subTest(judge=name), patch.dict(
+                os.environ, {"CF_API_KEY": "sample", "CF_API_SECRET": "sample"}
+            ):
+                adapter = self.adapter(name, [(url, HTTPError("fixture.test", 401))])
+                with self.assertRaisesRegex(HTTPError, "HTTP 401"):
+                    list(adapter.list_submissions())
+
+    def test_leetcode_pagination_advances_by_received_record_count(self):
+        base = "https://leetcode.com/graphql/"
+        item = {"id": 101, "titleSlug": "example", "title": "Example", "lang": "python3",
+                "timestamp": "1700000000", "statusDisplay": "Accepted"}
+
+        def page(url, kwargs):
+            self.assertEqual(url, base)
+            self.assertEqual(kwargs["json"]["variables"], {"offset": 1, "limit": 20})
+
+        adapter = self.adapter("leetcode", [
+            (base, {"data": {"userStatus": {"username": "alice", "isSignedIn": True}}}),
+            (base, {"data": {"submissionList": {"hasNext": True, "submissions": [item]}}}),
+            (page, {"data": {"submissionList": {"hasNext": False, "submissions": [item | {"id": 100}]}}}),
+        ])
+        self.assertEqual([row.submission_id for row in adapter.list_submissions()], ["101", "100"])
+        self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_uses_owned_bulk_records_detail_fallback_and_optional_contests(self):
+        base = "https://www.hackerrank.com/rest/contests"
+        item = {"id": 22, "hacker_id": 7, "status": "Accepted", "challenge_slug": "strings",
+                "created_at_epoch": 0}
+
+        def owned(url, kwargs):
+            self.assertEqual(url, base + "/master/submissions")
+            self.assertEqual(kwargs["headers"]["Cookie"], "_hrank_session=sample")
+            self.assertEqual(kwargs["params"], {"offset": 0, "limit": 10})
+
+        adapter = self.adapter("hackerrank", [
+            (base + "/master/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
+            (owned, {"models": [item, item | {"id": 23, "hacker_id": 2}, item | {"id": 24, "custom": "true"}],
+                     "total": 3}),
+            (base + "/master/challenges/strings/submissions/22",
+             {"model": {"id": 22, "created_at": "2024-01-02T15:00:00Z",
+                        "language": "cpp", "code": "int main() {}"}}),
+            (base + "/projecteuler/submissions", HTTPError("www.hackerrank.com", 404)),
+        ], contests=["projecteuler"])
+        submission, = list(adapter.list_submissions())
+        self.assertEqual(submission.submitted_at, timestamp("2024-01-02T15:00:00Z"))
+        self.assertEqual(adapter.details(submission).code, "int main() {}")
+        self.assertFalse(adapter.http.responses)
+
+    def test_hackerrank_rejects_incomplete_bulk_history(self):
+        base = "https://www.hackerrank.com/rest/contests"
+        adapter = self.adapter("hackerrank", [
+            (base + "/master/hackers/alice/profile", {"model": {"id": 7, "username": "alice"}}),
+            (base + "/master/submissions", {"models": [{"id": 7}], "total": 2}),
+            (base + "/master/submissions", {"models": [], "total": 2}),
+        ])
+        with self.assertRaisesRegex(SyncError, "reported count"):
+            list(adapter.list_submissions())
+
+    def test_cses_reads_original_date_from_the_authenticated_result(self):
+        base = "https://cses.fi"
+        account = '<a class="account" href="/user/7">Alice</a>'
+        adapter = self.adapter("cses", [
+            (base + "/problemset/list/", account + """
+             <ul class="task-list">
+               <li><a href="/problemset/task/1068">Weird Algorithm<span class="task-score icon full"></span></a></li>
+               <li><a href="/problemset/task/1069">Repetitions<span class="task-score icon zero"></span></a></li>
+             </ul>"""),
+            (base + "/problemset/task/1068", account + """
+             <a href="/problemset/result/42/"><span class="task-score icon full"></span></a>
+             <a href="/problemset/result/43/"><span class="task-score icon zero"></span></a>"""),
+            (base + "/problemset/result/42/", account + """
+             <table>
+               <tr><td>Verdict:</td><td>ACCEPTED</td></tr>
+               <tr><td>Submission time:</td><td>2025-01-02 13:00:00</td></tr>
+               <tr><td>Language:</td><td>C++17</td></tr>
+             </table><pre class="prettyprint linenums">a &lt; b</pre>"""),
+        ], timezone="Asia/Ho_Chi_Minh")
+        item, = list(adapter.list_submissions())
+        self.assertEqual(item.submitted_at, datetime(2025, 1, 2, 6, tzinfo=UTC))
+        self.assertEqual(item.code, "a < b")
+        self.assertFalse(adapter.http.responses)
