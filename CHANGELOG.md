@@ -161,3 +161,13 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - include practice and learning path submissions ([45c126a](https://github.com/ThanhNguyxnOrg/cp-sync/commit/45c126af938a0242d216bdaef6c59e05a7a05428))
 
+## [1.6.3] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- explain gaps in accepted submission coverage ([77b47f0](https://github.com/ThanhNguyxnOrg/cp-sync/commit/77b47f033db0d8eb433a9112104841b6799835bc))
+
+### Other changes
+
+- docs: reflect released v1 importers ([daf3b49](https://github.com/ThanhNguyxnOrg/cp-sync/commit/daf3b4906e855a39e6fc740258dba4edcade7e71))
+
