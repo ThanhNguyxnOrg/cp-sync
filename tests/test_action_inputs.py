@@ -108,7 +108,7 @@ judges:
         self.assertEqual(re.search(r"```yaml\n(.*?)```", readme, re.S)[1], workflow)
         self.assertNotIn("config", examples)
         for action in (quick_start, full_action):
-            self.assertEqual(action["uses"], "ThanhNguyxnOrg/cp-sync@v1.0.0")
+            self.assertEqual(action["uses"], "ThanhNguyxnOrg/cp-sync@v1.0.1")
             self.assertEqual(action["name"], "Competitive Programming Sync")
         quick_inputs = {f"{judge}-{suffix}" for judge in ("leetcode", "codeforces")
                         for suffix in ("handle", *ACTION_CREDENTIALS[judge].values())}

@@ -31,7 +31,7 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
       - name: Competitive Programming Sync
-        uses: ThanhNguyxnOrg/cp-sync@v1.0.0
+        uses: ThanhNguyxnOrg/cp-sync@v1.0.1
         with:
           leetcode-handle: ${{ vars.LEETCODE_HANDLE }}
           leetcode-session: ${{ secrets.LEETCODE_SESSION }}
@@ -41,7 +41,7 @@ jobs:
           codeforces-api-secret: ${{ secrets.CF_API_SECRET }}
 ```
 
-Download [`examples/sync.yml`](examples/sync.yml) for this minimal setup or [`examples/sync-all-judges.yml`](examples/sync-all-judges.yml) for a template with every judge, optional repository variables, a manual preview switch, and serialized runs. The examples pin `@v1.0.0`; use `@v1` to follow future compatible minor and patch releases when the maintainers move that tag.
+Download [`examples/sync.yml`](examples/sync.yml) for this minimal setup or [`examples/sync-all-judges.yml`](examples/sync-all-judges.yml) for a template with every judge, optional repository variables, a manual preview switch, and serialized runs. The examples pin `@v1.0.1`; use `@v1` to follow future compatible minor and patch releases when the maintainers move that tag.
 
 ## Setup
 

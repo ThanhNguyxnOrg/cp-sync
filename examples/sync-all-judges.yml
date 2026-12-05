@@ -26,7 +26,7 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
       - name: Competitive Programming Sync
-        uses: ThanhNguyxnOrg/cp-sync@v1.0.0
+        uses: ThanhNguyxnOrg/cp-sync@v1.0.1
         with:
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           mode: ${{ vars.CP_SYNC_MODE }}
