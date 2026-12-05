@@ -1,4 +1,5 @@
 defaults:
+  mode: all-accepted
   max_submissions: 12
 judges:
   aizu:

@@ -28,8 +28,7 @@ class ActionInputsTests(unittest.TestCase):
             settings = load(None, action_inputs=True)
             self.assertEqual([judge.name for judge in settings.judges], list(JUDGES))
             self.assertTrue(all(judge.handle == "fixture" for judge in settings.judges))
-            self.assertTrue(all(judge.mode == ("latest-per-language" if judge.name == "leetcode" else "all-accepted")
-                                for judge in settings.judges))
+            self.assertTrue(all(judge.mode == "best" for judge in settings.judges))
             self.assertTrue(all(judge.verdicts == ("accepted",) and judge.write_statement
                                 and not judge.solution_header for judge in settings.judges))
             leetcode = settings.judges[0]
@@ -140,4 +139,5 @@ judges:
             self.assertEqual(leetcode.secret("session", "LEETCODE_SESSION"), "legacy-session")
             self.assertEqual(leetcode.legacy_commit_prefix, "[LeetCode Archive Sync]")
             self.assertEqual(leetcode.mode, "latest-per-language")
+            self.assertEqual((codeforces.mode, hackerrank.mode), ("all-accepted", "all-accepted"))
             self.assertEqual(hackerrank.contests, ["projecteuler"])

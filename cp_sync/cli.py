@@ -19,10 +19,12 @@ def main(argv=None):
     try:
         config = load(args.config, action_inputs=args.action_inputs)
         git = Git(args.workspace)
-        if args.push and not (args.dry_run or config.dry_run):
+        push_changes = args.push and not (args.dry_run or config.dry_run)
+        if push_changes:
             git.run("symbolic-ref", "--short", "HEAD")
-        count = run(git, config, dry_run=args.dry_run)
-        if args.push and count:
+            before = git.command("rev-parse", "--verify", "HEAD").stdout
+        run(git, config, dry_run=args.dry_run)
+        if push_changes and git.command("rev-parse", "--verify", "HEAD").stdout != before:
             git.push(config)
     except SyncError as error:
         print(f"cp-sync: {error}", file=sys.stderr)

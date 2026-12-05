@@ -2,6 +2,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from string import Formatter
 
@@ -12,7 +13,7 @@ from .presentation import render_statement, solution_text
 LEETCODE_TEMPLATE = "platforms/leetcode/{problem_index}-{problem_slug}/{file}"
 CODEFORCES_TEMPLATE = "platforms/codeforces/contests/{contest_folder}/{problem_folder}/{file}"
 HACKERRANK_TEMPLATE = "platforms/hackerrank/{contest_id}/{problem_id}/{file}"
-DEFAULT_TEMPLATE = "platforms/{judge}/{problem_id}/{file}"
+DEFAULT_TEMPLATE = "platforms/{judge}/{problem_folder}/{file}"
 STATS_START = "<!-- cp-sync:stats:start -->"
 STATS_END = "<!-- cp-sync:stats:end -->"
 
@@ -47,7 +48,8 @@ def file_fields(submission, judge):
         fields["file"] = f"{fields['submission_id']}.{fields['ext']}"
     else:
         distinguish_language = judge.name != "leetcode" or fields["ext"] == "txt"
-        stem = f"solution-{fields['lang']}" if judge.mode == "latest-per-language" and distinguish_language else "solution"
+        per_language = judge.mode == "best-per-language" or (judge.mode == "latest-per-language" and distinguish_language)
+        stem = f"solution-{fields['lang']}" if per_language else "solution"
         fields["file"] = f"{stem}.{fields['ext']}"
     return fields
 
@@ -69,12 +71,21 @@ def solution_path(fields, judge):
 def rank(submission, mode):
     sid = submission.submission_id
     tie = [submission.submitted_at.timestamp(), int(sid) if sid.isdigit() else -1, sid]
-    if mode != "best":
+    if mode not in ("best", "best-per-language"):
         return tie
     score, runtime, memory = map(number, (submission.score, submission.runtime, submission.memory))
     return [score if score is not None else -1,
             -runtime if runtime is not None else -1e100,
             -memory if memory is not None else -1e100, *tie]
+
+
+def selection_rank(stored, mode, submitted_at=None):
+    date, sid, label = stored[-3:]
+    if submitted_at:
+        date = timestamp(submitted_at).timestamp()
+    if mode in ("best", "best-per-language"):
+        return (*stored[1:3], -date, -sid, label)
+    return (date, sid, label)
 
 
 def group(submission, mode):
@@ -83,7 +94,7 @@ def group(submission, mode):
     parts = [submission.problem_id]
     if submission.judge == "hackerrank":
         parts.insert(0, submission.contest_id)
-    if mode == "latest-per-language":
+    if mode in ("best-per-language", "latest-per-language"):
         parts.append(language(submission.language)[0])
     if submission.verdict != "accepted":
         parts.append(submission.verdict)
@@ -93,9 +104,9 @@ def group(submission, mode):
 def select(submissions, judge, entries, existing_ids):
     groups = {}
     filters = {value.casefold() for value in judge.languages}
-    start = 1 if judge.mode == "best" else 0
+    best = judge.mode in ("best", "best-per-language")
     for item in submissions:
-        if not judge.allows_verdict(item.verdict) or (judge.mode == "best" and item.verdict != "accepted"):
+        if not judge.allows_verdict(item.verdict) or (best and item.verdict != "accepted"):
             continue
         lang, ext = language(item.language)
         if filters and not filters.intersection((lang, ext, item.language.casefold())):
@@ -103,31 +114,40 @@ def select(submissions, judge, entries, existing_ids):
         if judge.since and item.submitted_at < judge.since:
             continue
         slot = group(item, judge.mode)
-        quality = rank(item, judge.mode)[start:]
+        quality = selection_rank(rank(item, judge.mode), judge.mode)
         current = entries.get(slot)
         if judge.mode == "all-accepted" and (current or item.submission_id in existing_ids):
             continue
         if current:
-            current_rank = current["rank"][start:]
-            if current.get("submitted_at"):
-                current_rank[-3] = timestamp(current["submitted_at"]).timestamp()
+            if current["id"] == item.submission_id:
+                continue
+            current_rank = selection_rank(current["rank"], judge.mode, current.get("submitted_at"))
             if quality <= current_rank:
                 continue
-        if slot not in groups or quality > rank(groups[slot], judge.mode)[start:]:
+        if slot not in groups or quality > selection_rank(rank(groups[slot], judge.mode), judge.mode):
             groups[slot] = item
     return sorted(groups.items(), key=lambda pair: rank(pair[1], "latest"))
 
 
-def load_state(path):
-    if not path.exists():
-        return {"version": 1, "archives": {}}
+def load_state(text):
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(text)
         if state["version"] == 1 and isinstance(state["archives"], dict):
             return state
     except (ValueError, KeyError, TypeError):
         pass
     raise SyncError("archive state is invalid or was written by an unsupported version")
+
+
+def read_checkpoint(git, path):
+    if path.exists():
+        return load_state(path.read_text(encoding="utf-8")), False
+    relative = path.relative_to(git.root).as_posix()
+    if not git.command("rev-parse", "--verify", "HEAD").returncode:
+        revision = git.run("log", "--diff-filter=AM", "-1", "--format=%H", "--", relative).strip()
+        if revision:
+            return load_state(git.run("show", f"{revision}:{relative}")), True
+    return {"version": 1, "archives": {}}, False
 
 
 def write_stats(path, state):
@@ -191,26 +211,32 @@ def run(git, config, *, dry_run=False, adapters=None):
     stats = git.path(config.stats_readme) if config.stats_readme else None
     if stats == state_path:
         raise SyncError("state_file and stats_readme must be distinct")
-    state = load_state(state_path)
+    state, restore_state = read_checkpoint(git, state_path)
     tracked = set(git.run("ls-files", "-z").rstrip("\0").split("\0"))
     managed_paths = {entry["path"] for archive in state["archives"].values() for entry in archive.values()}
+    existing_folders = {Path(path).parent.as_posix() for path in tracked | managed_paths}
+    problem_folders = {}
     pending = []
     for judge in config.judges:
         adapter = (adapters or ADAPTERS)[judge.name](judge)
         archive_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), judge.mode])
         entries = state["archives"].setdefault(archive_key, {})
+        for row in entries.values():
+            parent = Path(row["path"]).parent
+            if row.get("problem_id") and parent.parts[:2] == ("platforms", judge.name) and len(parent.parts) == 3:
+                problem_folders[archive_key, row["problem_id"]] = parent.name
         cutoff, legacy_paths = legacy_checkpoint(git, judge.legacy_commit_prefix)
         existing_ids = previous_ids(tracked, judge)
         if judge.mode == "all-accepted" and hasattr(adapter, "skip_submission_ids"):
             adapter.skip_submission_ids = existing_ids | entries.keys()
         candidates = select(adapter.list_submissions(), judge, entries, existing_ids)
         for slot, item in candidates:
-            pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths))
+            pending.append((item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key))
     pending.sort(key=lambda event: rank(event[0], "latest"))
     counts = Counter()
     statements = {}
     writes = 0
-    for item, slot, judge, adapter, entries, cutoff, legacy_paths in pending:
+    for item, slot, judge, adapter, entries, cutoff, legacy_paths, archive_key in pending:
         if judge.max_submissions and counts[judge.name] >= judge.max_submissions:
             continue
         if judge.public_only:
@@ -232,6 +258,13 @@ def run(git, config, *, dry_run=False, adapters=None):
         else:
             item = replace(item, code=adapter.source(item))
         fields = file_fields(item, judge)
+        default_folder = not judge.path_template and judge.name not in ("leetcode", "codeforces", "hackerrank")
+        problem_id, title = fields["problem_id"], fields["problem_slug"]
+        folder_key = (archive_key, problem_id)
+        if default_folder:
+            if f"platforms/{judge.name}/{problem_id}" not in existing_folders:
+                suggested = problem_id if title in (problem_id, "unknown") else f"{problem_id}-{title}"
+                fields["problem_folder"] = problem_folders.get(folder_key, suggested)
         relative = solution_path(fields, judge)
         solution = git.path(relative)
         if solution in (state_path, stats):
@@ -263,6 +296,8 @@ def run(git, config, *, dry_run=False, adapters=None):
         print(f"{'Would archive' if dry_run else 'Archiving'} {relative}")
         managed_paths.add(relative)
         if dry_run:
+            if default_folder:
+                problem_folders[folder_key] = fields["problem_folder"]
             continue
         text = None
         if statement and not statement.exists():
@@ -289,6 +324,9 @@ def run(git, config, *, dry_run=False, adapters=None):
             "id": item.submission_id, "path": relative, "rank": rank(item, judge.mode),
             "judge": judge.name, "submitted_at": item.submitted_at.isoformat(),
         }
+        if default_folder:
+            entries[slot]["problem_id"] = fields["problem_id"]
+            problem_folders[folder_key] = fields["problem_folder"]
         write(solution, solution_text(item, judge.solution_header))
         write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
         if stats:
@@ -296,5 +334,12 @@ def run(git, config, *, dry_run=False, adapters=None):
             paths.add(config.stats_readme)
         git.commit(message, sorted(paths), item.submitted_at, config)
         writes += 1
+    if restore_state and not writes:
+        if dry_run:
+            print(f"Would restore archive checkpoint {config.state_file} from Git history")
+        else:
+            write(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
+            git.commit("Restore cp-sync archive checkpoint", [config.state_file], datetime.now(UTC), config)
+            print(f"Restored archive checkpoint {config.state_file} from Git history")
     print(f"{'Would archive' if dry_run else 'Archived'} {sum(counts.values())} submission(s)")
     return writes

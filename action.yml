@@ -16,7 +16,7 @@ inputs:
     description: Push new commits to the checked-out branch on origin.
     default: 'true'
   mode:
-    description: Optional override for all configured judges. Use all-accepted, latest, latest-per-language, or best.
+    description: Optional override for all judges. Defaults to best; also supports best-per-language, latest, latest-per-language, and all-accepted.
   path-template:
     description: Optional workspace-relative solution path template override for all configured judges.
   verdicts:

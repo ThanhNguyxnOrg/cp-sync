@@ -11,7 +11,7 @@ JUDGES = (
     "leetcode", "codeforces", "atcoder", "hackerrank", "dmoj", "vnoj", "cses",
     "aizu", "library-checker", "yukicoder", "kattis", "timus", "spoj", "codechef",
 )
-MODES = ("best", "latest", "all-accepted", "latest-per-language")
+MODES = ("best", "best-per-language", "latest", "all-accepted", "latest-per-language")
 DEFAULT_MESSAGE = "[{judge}] {problem_name} ({submission_id})"
 ACTION_CREDENTIALS = {
     "leetcode": {"session": "session", "csrf": "csrf-token"},
@@ -42,7 +42,7 @@ class JudgeConfig:
     enabled: bool = True
     handle: str = ""
     handle_env: str = ""
-    mode: str = "all-accepted"
+    mode: str = "best"
     languages: list[str] = field(default_factory=list)
     since: object = None
     max_submissions: int = 0
@@ -154,8 +154,7 @@ def load(path: Path | None, *, action_inputs=False):
     judges = []
     for name, options in judge_map.items():
         keys(options, JudgeConfig.__dataclass_fields__.keys() - {"name"}, name)
-        baseline = {"mode": "latest-per-language"} if name == "leetcode" else {}
-        judge = JudgeConfig(name, **(baseline | defaults | options))
+        judge = JudgeConfig(name, **(defaults | options))
         for field_name in ("enabled", "write_statement", "solution_header", "public_only"):
             if type(getattr(judge, field_name)) is not bool:
                 raise SyncError(f"{name}.{field_name} must be a boolean")
