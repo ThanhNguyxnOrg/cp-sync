@@ -15,13 +15,13 @@ jobs:
     timeout-minutes: 15
     env:
       TZ: Pacific/Honolulu
-      GIT_TRACE: ${{ runner.temp }}/e2e-git.trace
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Create isolated archives and fast-forward-only remotes
         run: |
+          echo "GIT_TRACE=$RUNNER_TEMP/e2e-git.trace" >> "$GITHUB_ENV"
           for name in accepted best; do
             remote="$RUNNER_TEMP/$name.git"
             repo="$GITHUB_WORKSPACE/e2e-$name"
