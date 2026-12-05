@@ -24,6 +24,15 @@ judges:
   cses:
     enabled: false
     handle: your-cses-handle
+  aizu:
+    enabled: false
+    handle: your-aizu-user-id
+  library-checker:
+    enabled: false
+    handle: your-library-checker-username
+  yukicoder:
+    enabled: false
+    handle: "12345"
 
 # Enable this to insert a managed stats section into an existing or new README.
 # stats_readme: README.md

@@ -31,7 +31,7 @@ Top-level settings:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `judges` | Required | Map of judge names to configuration: `leetcode`, `codeforces`, `atcoder`, `hackerrank`, `dmoj`, `vnoj`, `cses`. |
+| `judges` | Required | Map of judge names to configuration: `leetcode`, `codeforces` (including Gym), `atcoder`, `hackerrank`, `dmoj`, `vnoj`, `cses`, `aizu`, `library-checker`, `yukicoder`. |
 | `defaults` | Empty | Defaults for `mode`, `languages`, `since`, `max_submissions`, `path_template`, `commit_message`, and `write_statement`. Judge settings override these. |
 | `author_name` | `cp-sync[bot]` | Git author name. |
 | `author_email` | `cp-sync@users.noreply.github.com` | Git author email; use your GitHub verified or noreply email if you want the commits attributed to you. |
@@ -77,7 +77,7 @@ The latest/best modes replace the *managed* previous file when a better match be
 platforms/leetcode/0001-two-sum/<file>
 platforms/codeforces/contests/1234-codeforces-round/A-problem-title/<file>
 platforms/hackerrank/master/30-arrays/<file>
-platforms/{judge}/{problem_id}/<file>       # AtCoder, DMOJ, VNOJ, CSES
+platforms/{judge}/{problem_id}/<file>       # Other judges
 ```
 
 `{file}` is `<submission-id>.<ext>` in all-accepted, `solution-<lang>.<ext>` in latest-per-language, and `solution.<ext>` in best/latest. Use it unless you explicitly need another naming convention. Include `{submission_id}` or `{file}` in all-accepted mode to keep paths distinct. `{ext}` has no leading dot.
