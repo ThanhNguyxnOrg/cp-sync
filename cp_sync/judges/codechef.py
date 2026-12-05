@@ -19,6 +19,8 @@ from .experimental import ExperimentalWebAdapter, Unavailable
 
 class CodeChef(ExperimentalWebAdapter):
     base_url = "https://www.codechef.com"
+    runtime_scales = {"s": 1000, "sec": 1000, "ms": 1}
+    memory_scales = {"kb": 0.001, "mb": 1, "gb": 1000}
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
@@ -32,7 +34,7 @@ class CodeChef(ExperimentalWebAdapter):
         profile = f"{self.base}/users/{urlpart(self.handle)}"
         page = self.page(profile, headers=self.headers)
         solved = page.select_one("section.problems-solved")
-        targets = {}
+        targets, courses = {}, set()
         for link in solved.select("a[href]") if solved else ():
             target = self.local_url(profile, link["href"])
             if not target:
@@ -41,10 +43,87 @@ class CodeChef(ExperimentalWebAdapter):
             match = re.fullmatch(r"(?:/([A-Za-z0-9_-]+))?/status/([A-Za-z0-9_-]+),([A-Za-z0-9_-]+)", path)
             if match and match[3].casefold() == self.handle.casefold():
                 targets[path] = (match[1] or "", match[2])
-        if targets:
-            yield from self.status_history(targets)
-        else:
-            yield from self.recent_history()
+            course = re.fullmatch(r"/(practice|learn/course)/([A-Za-z0-9_-]+)", path)
+            if course:
+                courses.add((course[1].split("/")[0], course[2]))
+        seen_ids, accepted_problems = set(), set()
+        history = self.status_history(targets) if targets else self.recent_history()
+        for item in self.with_course_history(history, courses, seen_ids):
+            seen_ids.add(item.submission_id)
+            if item.verdict == "accepted":
+                accepted_problems.add(item.problem_id)
+            yield item
+        count = re.search(r"Total Problems Solved:\s*([\d,]+)", solved.get_text(" ", strip=True), re.I) if solved else None
+        if count:
+            total = int(count[1].replace(",", "") or "0")
+            print(f"codechef: profile reports {total} solved problem(s); "
+                  f"history exposed {len(accepted_problems)} distinct accepted problem(s)")
+            if self.config.allows_verdict("accepted") and len(accepted_problems) < total:
+                self.warn_once("coverage", "CodeChef did not expose accepted submissions for every profile solve")
+
+    def with_course_history(self, history, courses, seen_ids):
+        yield from history
+        if not courses:
+            return
+        try:
+            yield from self.course_history(courses, seen_ids)
+        except HTTPError as error:
+            if not error.blocked_by and error.status not in self.history_access_statuses:
+                raise
+            self.warn_once("course-history", f"CodeChef course history unavailable ({error}); keeping listed history")
+        except Unavailable as error:
+            self.warn_once("course-history", f"{error}; keeping listed history")
+
+    def course_history(self, courses, seen_ids):
+        visited = set()
+        for kind, slug in sorted(courses):
+            data = self.json(f"/api/{kind}/syllabus/{urlpart(slug)}")
+            modules = data.get("modules") if isinstance(data, dict) and data.get("status") == "success" else None
+            if isinstance(modules, dict):
+                modules = modules.values()
+            elif not isinstance(modules, list):
+                raise Unavailable("CodeChef course syllabus response changed")
+            for module in modules:
+                for lesson in self.syllabus_rows(module, "submodules"):
+                    contest = lesson.get("contest_code")
+                    if not isinstance(contest, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", contest):
+                        continue
+                    for problem in self.syllabus_rows(lesson, "problems_with_status"):
+                        status, code = problem.get("status"), problem.get("code")
+                        if (not status or status == "unattempted" or
+                                (self.config.accepted_only and status != "solved") or not isinstance(code, str) or
+                                not re.fullmatch(r"[A-Za-z0-9_-]+", code) or (contest, code) in visited):
+                            continue
+                        visited.add((contest, code))
+                        yield from self.course_submissions(kind, slug, contest, code, seen_ids)
+
+    @staticmethod
+    def syllabus_rows(parent, key):
+        rows = parent.get(key, []) if isinstance(parent, dict) else []
+        return (row for row in rows if isinstance(row, dict)) if isinstance(rows, list) else ()
+
+    def course_submissions(self, kind, slug, contest, problem, seen_ids):
+        result = self.json(f"/api/problems/my-submissions/{urlpart(contest)}/{urlpart(problem)}")
+        rows = result.get("submissions") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            raise Unavailable("CodeChef per-problem submission list unavailable; check the session")
+        for row in rows:
+            sid = str(row.get("id", "")) if isinstance(row, dict) else ""
+            if not sid.isdecimal() or sid in seen_ids:
+                continue
+            info = self.submission_info(sid, problem)
+            if not info:
+                continue
+            verdict = normalize_verdict(info.get("humanReadableResult"))
+            lang = info.get("languageShortName")
+            if not self.config.allows_verdict(verdict) or not isinstance(lang, str) or not lang.strip():
+                continue
+            prefix = f"/{kind}/course/{urlpart(slug)}/{urlpart(contest)}"
+            yield Submission(
+                self.config.name, sid, problem, problem, timestamp(info["submissionDate"] / 1000), lang,
+                f"{self.base}/viewsolution/{urlpart(sid)}", f"{self.base}{prefix}/problems/{urlpart(problem)}",
+                contest_id=contest, verdict=verdict, runtime=self.detail_runtime(info), memory=self.detail_memory(info),
+            )
 
     def recent_history(self):
         index = 0
@@ -56,6 +135,8 @@ class CodeChef(ExperimentalWebAdapter):
             max_page = result.get("max_page")
             if type(max_page) is not int or max_page < 0:
                 raise Unavailable("CodeChef recent activity pagination changed")
+            if not max_page and not result["content"].strip():
+                return
             page = BeautifulSoup(result["content"], "html.parser")
             rows = list(self.submissions(page))
             ids = {item.submission_id for item in rows}
@@ -118,7 +199,7 @@ class CodeChef(ExperimentalWebAdapter):
                 link = node.select_one("a[href]") if node else None
                 target = self.local_url(self.base + "/", link["href"]) if link else None
                 match = re.fullmatch(
-                    r"(?:/practice/course/[A-Za-z0-9_-]+)?(?:/([A-Za-z0-9_-]+))?/problems/([A-Za-z0-9_-]+)/?",
+                    r"(?:/(?:practice|learn)/course/[A-Za-z0-9_-]+)?(?:/([A-Za-z0-9_-]+))?/problems/([A-Za-z0-9_-]+)/?",
                     urlsplit(target).path,
                 ) if target else None
                 if not match:
@@ -127,10 +208,8 @@ class CodeChef(ExperimentalWebAdapter):
             prefix = f"/{urlpart(row_contest)}" if row_contest else ""
             runtime_cell = column(lambda label: label.startswith(("runtime", "execution time", "time (")))
             memory_cell = column(lambda label: label.startswith("memory"))
-            runtime_scales = {"s": 1000, "sec": 1000, "ms": 1}
-            memory_scales = {"kb": 0.001, "mb": 1, "gb": 1000}
-            runtime = self.metric(runtime_cell.get_text(" ", strip=True), runtime_scales) if runtime_cell else None
-            memory = self.metric(memory_cell.get_text(" ", strip=True), memory_scales) if memory_cell else None
+            runtime = self.metric(runtime_cell.get_text(" ", strip=True), self.runtime_scales) if runtime_cell else None
+            memory = self.metric(memory_cell.get_text(" ", strip=True), self.memory_scales) if memory_cell else None
             if not problem and date is not None and re.search(r"\bago$", date.get("title", "").strip(), re.I):
                 if not self.config.allows_verdict(verdict):
                     continue
@@ -139,9 +218,9 @@ class CodeChef(ExperimentalWebAdapter):
                     continue
                 when = timestamp(info["submissionDate"] / 1000)
                 if runtime is None:
-                    runtime = self.metric(f"{info.get('submissionTime')} s", runtime_scales)
+                    runtime = self.detail_runtime(info)
                 if memory is None:
-                    memory = self.metric(str(info.get("submissionMemory")), {**memory_scales, "m": 1})
+                    memory = self.detail_memory(info)
             else:
                 when = self.original_time(date, (
                     "%I:%M %p %d/%m/%y", "%d %b %Y %H:%M:%S", "%d %b %Y %H:%M",
@@ -174,6 +253,12 @@ class CodeChef(ExperimentalWebAdapter):
         if match and match[2].lower() in scales:
             return float(match[1]) * scales[match[2].lower()]
         return None
+
+    def detail_runtime(self, info):
+        return self.metric(f"{info.get('submissionTime')} s", self.runtime_scales)
+
+    def detail_memory(self, info):
+        return self.metric(str(info.get("submissionMemory")), {**self.memory_scales, "m": 1})
 
     @staticmethod
     def verdict(cell, *, has_column):

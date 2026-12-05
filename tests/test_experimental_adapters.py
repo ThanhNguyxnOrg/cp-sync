@@ -400,6 +400,72 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual((item.runtime, item.memory), (0, 3.7))
         self.assertFalse(adapter.http.responses)
 
+    def test_codechef_merges_recent_and_course_history_with_owner_validation(self):
+        base = "https://www.codechef.com"
+        headers = {"Cookie": "session=fixture"}
+
+        def detail(sid, code, owner="alice"):
+            return request(base + f"/api/submission-details/{sid}", headers=headers), {
+                "status": "success", "data": {"other_details": {
+                    "submissionId": str(sid), "problemCode": code, "submissionOwnerHandle": owner,
+                    "submissionDate": 1772798400000, "languageShortName": "C++",
+                    "humanReadableResult": "Accepted", "submissionTime": "0.04", "submissionMemory": "3.7M",
+                }},
+            }
+
+        def syllabus(contest, *rows):
+            return {"status": "success", "modules": [{"submodules": [{
+                "contest_code": contest, "problems_with_status": [{"code": code, "status": status}
+                                                                  for code, status in rows],
+            }]}]}
+
+        adapter = self.adapter("codechef", [
+            (base + "/users/alice", '<section class="problems-solved">'
+             '<a href="/practice/cpp">Practice C++</a><a href="/learn/course/python">Learn Python</a>'
+             '<a href="https://other.example/practice/ignored">Ignore</a><h3>Total Problems Solved: 3</h3></section>'),
+            (request(base + "/recent/user", params={"page": 0, "user_handle": "alice"}),
+             {"max_page": 1, "content": """
+              <table><thead><tr><th>Time</th><th>Problem</th><th>Result</th><th>Lang</th><th>Solution</th></tr></thead>
+              <tbody><tr><td title="2026-03-06T12:00:00+00:00"></td>
+              <td><a href="/practice/course/cpp/PCPP01/problems/NOODLE">NOODLE</a></td>
+              <td>AC</td><td>C++</td><td><a href="/viewsolution/30">View</a></td></tr></tbody></table>
+              """}),
+            (request(base + "/api/learn/syllabus/python", headers=headers), syllabus("PY01", ("LOOP", "solved"))),
+            (request(base + "/api/problems/my-submissions/PY01/LOOP", headers=headers),
+             {"submissions": [{"id": "10"}]}),
+            detail(10, "LOOP", "bob"),
+            (request(base + "/api/practice/syllabus/cpp", headers=headers), syllabus(
+                "PCPP01", ("NOODLE", "solved"), ("OLDER", "solved"), ("UNTRIED", "unattempted"),
+            )),
+            (request(base + "/api/problems/my-submissions/PCPP01/NOODLE", headers=headers),
+             {"submissions": [{"id": 30}, {"id": 29}, {"id": 29}]}),
+            detail(29, "NOODLE"),
+            (request(base + "/api/problems/my-submissions/PCPP01/OLDER", headers=headers),
+             {"submissions": [{"id": 20}]}),
+            detail(20, "OLDER"),
+        ])
+        with redirect_stdout(io.StringIO()) as output:
+            records = adapter.list_submissions()
+        self.assertEqual([item.submission_id for item in records], ["30", "29", "20"])
+        older = records[-1]
+        self.assertEqual((older.contest_id, older.problem_url),
+                         ("PCPP01", base + "/practice/course/cpp/PCPP01/problems/OLDER"))
+        self.assertEqual((older.submitted_at, older.runtime, older.memory), (timestamp(1772798400), 40, 3.7))
+        self.assertIn("profile reports 3 solved problem(s); history exposed 2 distinct accepted problem(s)",
+                      output.getvalue())
+        self.assertIn("did not expose accepted submissions for every profile solve", output.getvalue())
+        self.assertFalse(adapter.http.responses)
+
+    def test_codechef_loads_course_syllabus_when_recent_activity_is_empty(self):
+        base = "https://www.codechef.com"
+        adapter = self.adapter("codechef", [
+            (base + "/users/alice", '<section class="problems-solved"><a href="/practice/cpp">C++</a></section>'),
+            (base + "/recent/user", {"max_page": 0, "content": ""}),
+            (base + "/api/practice/syllabus/cpp", {"status": "success", "modules": []}),
+        ])
+        self.assertEqual(adapter.list_submissions(), [])
+        self.assertFalse(adapter.http.responses)
+
     def test_codechef_prefers_structured_markdown_to_legacy_example_body(self):
         base = "https://www.codechef.com"
         adapter = self.adapter("codechef", [
