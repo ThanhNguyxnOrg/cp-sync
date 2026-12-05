@@ -109,3 +109,19 @@ def hackerrank_markdown(html, url, original=None):
         for strong in heading.find_all("strong"):
             strong.unwrap()
     return statement_markdown(soup, url)
+
+
+def codeforces_markdown(html, url):
+    soup = BeautifulSoup(html, "html.parser")
+    for node in soup.select(".problem-statement > .header, .input-output-copier"):
+        node.decompose()
+    for heading in soup.select(".section-title"):
+        heading.name = "h2"
+    for heading in soup.select(".sample-test .input > .title, .sample-test .output > .title"):
+        heading.name = "h3"
+    for sample in soup.select(".sample-test pre"):
+        for br in sample.find_all("br"):
+            br.replace_with("\n")
+        for line in sample.select(".test-example-line"):
+            line.append("\n")
+    return statement_markdown(soup, url, inline_math=CODEFORCES_MATH)

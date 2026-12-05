@@ -6,8 +6,15 @@ import string
 import time
 
 from ..http import HTTPError
-from ..model import Submission, SyncError, normalize_verdict, timestamp, urlpart
-from ..statement import CODEFORCES_MATH
+from ..model import (
+    ProblemStatement,
+    Submission,
+    SyncError,
+    normalize_verdict,
+    timestamp,
+    urlpart,
+)
+from ..statement import codeforces_markdown
 from .base import Adapter, unique_pages
 
 
@@ -107,18 +114,17 @@ class Codeforces(Adapter):
         return None
 
     def statement(self, submission):
-        metadata = {
-            "Time limit": ".problem-statement .time-limit", "Memory limit": ".problem-statement .memory-limit",
-        }
         url = submission.problem_url
-        if not (route := re.fullmatch(re.escape(self.base) + r"/contest/([0-9]+)/problem/([a-zA-Z0-9]+)", url)):
-            return self.read_statement(url, ".problem-statement", inline_math=CODEFORCES_MATH, metadata=metadata)
         if self.statements_paused:
             return None
-        contest, index = route.groups()
-        batch = f"{self.base}/contest/{contest}/problems"
+        candidates = [url]
+        batch = None
+        if route := re.fullmatch(re.escape(self.base) + r"/contest/([0-9]+)/problem/([a-zA-Z0-9]+)", url):
+            contest, index = route.groups()
+            batch = f"{self.base}/contest/{contest}/problems"
+            candidates.extend((f"{self.base}/problemset/problem/{contest}/{index}", batch))
         block = None
-        for candidate in (url, f"{self.base}/problemset/problem/{contest}/{index}", batch):
+        for candidate in candidates:
             try:
                 if candidate == batch:
                     if contest not in self.contest_statements:
@@ -128,10 +134,19 @@ class Codeforces(Adapter):
                         continue
                 else:
                     page = self.page(candidate)
-                if statement := self.statement_from_page(
-                    page, candidate, ".problem-statement", metadata=metadata, inline_math=CODEFORCES_MATH,
-                ):
-                    return statement
+                node = page.select_one(".problem-statement")
+                if node is None:
+                    continue
+                metadata = {}
+                for key, selector in (("Time limit", ".time-limit"), ("Memory limit", ".memory-limit"),
+                                      ("Input file", ".input-file:not(.input-standard)"),
+                                      ("Output file", ".output-file:not(.output-standard)")):
+                    if limit := node.select_one(selector):
+                        label = limit.select_one(".property-title")
+                        value = limit.get_text(" ", strip=True)
+                        metadata[key] = value.removeprefix(label.get_text(" ", strip=True)).strip() if label else value
+                if body := codeforces_markdown(str(node), candidate):
+                    return ProblemStatement(body, metadata)
             except HTTPError as error:
                 if error.status == 429:
                     block = error
