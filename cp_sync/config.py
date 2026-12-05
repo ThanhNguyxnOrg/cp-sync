@@ -22,7 +22,7 @@ ACTION_CREDENTIALS = {
     "cses": {"cookie": "cookie"},
     "kattis": {"token": "token"},
     "timus": {"password": "password"},
-    "spoj": {"password": "password"},
+    "spoj": {"cookie": "cookie", "password": "password"},
     "codechef": {"cookie": "cookie"},
 }
 JUDGE_TIMEZONES = {"timus": "Asia/Yekaterinburg", "codechef": "Asia/Kolkata"}

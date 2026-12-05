@@ -9,11 +9,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from test_experimental_adapters import WebFixtureHTTP, request, response, table
+
 from cp_sync.cli import main
 from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
 from cp_sync.judges.hackerrank import HackerRank
+from cp_sync.judges.spoj import SPOJ
 from cp_sync.migration import MIGRATION_MESSAGE, migrate_archive
 from cp_sync.model import ProblemStatement, Submission, SyncError, timestamp
 from cp_sync.presentation import submission_summary
@@ -145,6 +148,50 @@ class EngineTests(unittest.TestCase):
             with self.subTest(judge=judge):
                 item = record(judge, 1, 1700000000, problem_id=problem_id, **fields)
                 self.assertEqual(submission_summary(item), f"[{label}] {code}. Problem")
+
+    def test_spoj_best_solution_from_authenticated_status(self):
+        base = SPOJ.base_url
+        cookie = {"Cookie": "fixture_session=stub; autologin=stub"}
+
+        def row(sid, runtime, result="accepted"):
+            return f"""<tr><td class="kol1">{sid}</td>
+            <td class="kol2"><time datetime="2025-05-04T20:00:00+02:00">20:00</time></td>
+            <td><a href="/problems/TEST/">TEST</a></td>
+            <td class="kol4">{result}</td><td class="kol5">{runtime}</td>
+            <td></td><td class="kol7">PYTH 3.12</td></tr>"""
+
+        page = (Path(__file__).parent / "fixtures" / "spoj-test.html").read_text()
+        http = WebFixtureHTTP(
+            (request(base + "/status/alice/", headers=cookie),
+             table(row(11, 0.02) + row(10, 0.01) + row(9, 0.0, "wrong answer"), 'class="problems"')),
+            (request(base + "/files/src/10/", method="GET", headers=cookie), response("<p>Not raw</p>", "text/html")),
+            (request(base + "/files/src/save/10", method="GET", headers=cookie), response("print(1)")),
+            (request(base + "/problems/TEST/", headers=cookie), page),
+        )
+        settings = Config([JudgeConfig("spoj", handle="alice")],
+                          author_name="Archive Owner", author_email="owner@example.invalid")
+        with patch.dict(os.environ, {"SPOJ_COOKIE": cookie["Cookie"], "SPOJ_PASSWORD": ""}), patch(
+            "cp_sync.engine.StatementImages.fetch", return_value=("png", b"fixture-image"),
+        ) as fetch:
+            self.assertEqual(run(self.git, settings, adapters={"spoj": lambda judge: SPOJ(judge, http)}), 1)
+        fetch.assert_called_once_with(base + "/content/test-diagram.png")
+        self.assertFalse(http.responses)
+        folder = self.work / "platforms" / "spoj" / "test-life-the-universe-and-everything"
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["README.md", "images", "solution.py"])
+        self.assertEqual((folder / "solution.py").read_text(), "print(1)\n")
+        readme = (folder / "README.md").read_text()
+        self.assertTrue(readme.startswith("# Life, the Universe, and Everything\n"))
+        self.assertIn("Stop reading when you see 42.", readme)
+        image, = (folder / "images").iterdir()
+        self.assertIn(f"![Sample diagram](images/{image.name})", readme)
+        self.assertEqual(image.read_bytes(), b"fixture-image")
+        self.assertNotIn("Problem navigation", readme)
+        self.assertNotIn("not part of the statement", readme)
+        self.assertEqual(
+            self.git.run("log", "-1", "--format=%at %ct %an <%ae> %s").strip(),
+            "1746381600 1746381600 Archive Owner <owner@example.invalid> "
+            "[SPOJ] TEST. Life, the Universe, and Everything - Runtime 0.01 s",
+        )
 
     def test_git_and_state_preserve_the_utc_instant_from_an_explicit_offset(self):
         settings = Config([JudgeConfig("atcoder", handle="alice", mode="all-accepted")])

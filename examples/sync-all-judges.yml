@@ -57,6 +57,7 @@ jobs:
           timus-handle: ${{ vars.TIMUS_HANDLE }}
           timus-password: ${{ secrets.TIMUS_PASSWORD }}
           spoj-handle: ${{ vars.SPOJ_HANDLE }}
+          spoj-cookie: ${{ secrets.SPOJ_COOKIE }}
           spoj-password: ${{ secrets.SPOJ_PASSWORD }}
           codechef-handle: ${{ vars.CODECHEF_HANDLE }}
           codechef-cookie: ${{ secrets.CODECHEF_COOKIE }}

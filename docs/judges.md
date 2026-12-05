@@ -20,7 +20,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | yukicoder (`yukicoder`) | `YUKICODER_HANDLE`: the [numeric ID in your profile URL](#yukicoder-experimental) | None |
 | Kattis (`kattis`) | `KATTIS_HANDLE`: the username in [your `.kattisrc`](#kattis-experimental) | `KATTIS_TOKEN`: token from the same file |
 | Timus (`timus`) | `TIMUS_HANDLE`: your numeric [JUDGE_ID](#timus-experimental) | `TIMUS_PASSWORD`: your Timus account password |
-| SPOJ (`spoj`) | `SPOJ_HANDLE`: your [SPOJ username](#spoj-experimental) | `SPOJ_PASSWORD`: your SPOJ account password |
+| SPOJ (`spoj`) | `SPOJ_HANDLE`: your [SPOJ username](#spoj-experimental) | `SPOJ_COOKIE`: signed-in source request [Cookie header value](#spoj-experimental); alternatively, `SPOJ_PASSWORD`: your SPOJ account password |
 | CodeChef (`codechef`) | `CODECHEF_HANDLE`: your [CodeChef username](#codechef-experimental) | `CODECHEF_COOKIE`: [CodeChef Cookie header value](#codechef-experimental) |
 
 ## Credential keys for advanced YAML and CLI use
@@ -38,7 +38,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | yukicoder | None | Public HTML submission list and linked raw source. |
 | Kattis | `token` → `KATTIS_TOKEN` | Script login, user submission tab, and raw download links. |
 | Timus | `password` → `TIMUS_PASSWORD` | Author status pages and authenticated source form. |
-| SPOJ | `password` → `SPOJ_PASSWORD` | Session login, user status pages, and source downloads. |
+| SPOJ | `cookie` → `SPOJ_COOKIE`; `password` → `SPOJ_PASSWORD` | User status pages and authenticated source downloads. The password form is used only when no Cookie header is supplied. |
 | CodeChef | `cookie` → `CODECHEF_COOKIE` | Account-scoped problem status pages and plaintext source. |
 
 ### Collecting and refreshing browser credentials
@@ -127,7 +127,11 @@ Find the numeric JUDGE_ID assigned to your account (also the `id` in your Timus 
 
 ### SPOJ (experimental)
 
-Confirm that you can sign in at [SPOJ](https://www.spoj.com/) with your SPOJ username and password. Set `SPOJ_HANDLE` to that username and put the site password in `SPOJ_PASSWORD`. The adapter submits the same-origin password login form; it does not run a third-party sign-in flow. See the [community status-page downloader](https://github.com/dipta007/spoj-code-downloader) and the [community source-download route](https://github.com/sanchitnarula/SPOJ-Solution-Downloader). If the expected source route returns 404, the adapter tries the documented community download variant. A browser verification challenge is not bypassed.
+Sign in at [SPOJ](https://www.spoj.com/) as the owner of the submissions. Set the repository variable `SPOJ_HANDLE` to your SPOJ username (the handle in `/status/<handle>/`, not your email or GitHub username).
+
+Open or download the source of one of your accepted submissions. In DevTools → **Network**, select the successful source request to `www.spoj.com` and copy the **Request Headers → Cookie** value (the complete `name=value; name=value` string, without the `Cookie:` prefix, not a response `Set-Cookie`). Save it directly in the archive repository's Actions secret `SPOJ_COOKIE`; do not paste it in an issue or chat. Use the actual header rather than assuming a particular session cookie name. Refresh it if the session expires. No password is needed with this method. Alternatively, leave `SPOJ_COOKIE` unset and set the Actions secret `SPOJ_PASSWORD` to your SPOJ site password; the adapter uses the same-origin login form and does not support third-party sign-in.
+
+The adapter reads your status history, downloads accessible sources, and defaults to one best accepted solution per problem with a Markdown statement. Set the judge's `timezone` to the IANA zone used by SPOJ's displayed status times if they are not UTC. See the [community status-page downloader](https://github.com/dipta007/spoj-code-downloader) and [source-download route](https://github.com/sanchitnarula/SPOJ-Solution-Downloader). A browser verification challenge is not bypassed.
 
 ### CodeChef (experimental)
 
@@ -149,7 +153,7 @@ The `verdicts` filter applies only to completed submissions exposed by the judge
 | No judge configured or a missing credential | Check the action input is present under `with:`, the handle exists in **Variables**, and the exact credential name exists in **Secrets** in the archive repository. An empty handle usually leaves the judge disabled. |
 | LeetCode session/CSRF error, HackerRank empty history, or CSES account mismatch | Confirm the variable matches the signed-in account. Recapture the named cookie(s) or header from the correct hostname; replace both LeetCode values from the same session. |
 | Codeforces API failure or metadata but no source | Verify the handle and both values against the account's API settings. Try an owned submission from a finished contest; the API may omit source. |
-| Kattis script login rejected; Timus raw source unavailable; SPOJ login did not establish a session | Recheck the Kattis `[user]` token and username, the Timus numeric JUDGE_ID and password, or the SPOJ username and site password. Confirm the same submission has viewable code in the browser. |
+| Kattis script login rejected; Timus raw source unavailable; SPOJ source unavailable or login rejected | Recheck the Kattis `[user]` token and username, the Timus numeric JUDGE_ID and password, or the SPOJ username and Cookie header (or site password if no cookie is configured). Confirm the same submission has viewable code in the browser. |
 | DMOJ/VNOJ/CodeChef source denied, `HTTP 403`, an edge challenge, or `HTTP 429` | Confirm signed-in browser access first. Refresh an expired session if needed. For a runner challenge or rate limit, retry later; do not bypass it. Some judges or submissions may remain unavailable. |
 | `Would archive 0 submission(s)` or `source unavailable` | Check warnings, account, verdict/mode/language filters, `since`, visibility, and whether state already includes the submission. A green job or an empty result alone does not verify credentials. |
 | HackerRank reports moving or unstable submission history | The feed changed during offset pagination. cp-sync rechecks it once, deduplicates owned submissions, and retries any unseen records on a later run. |

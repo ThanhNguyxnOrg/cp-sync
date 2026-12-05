@@ -11,7 +11,7 @@ JUDGE_LABELS = {
 METRIC_UNITS = {
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
-    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"),
+    "dmoj": ("s", "KB"), "vnoj": ("s", "KB"), "spoj": ("s", ""),
 }
 
 COMMENT_PREFIXES = {

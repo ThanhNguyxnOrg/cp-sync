@@ -75,8 +75,10 @@ inputs:
     description: Timus account password.
   spoj-handle:
     description: SPOJ username. Leave unset to use YAML settings or skip the judge.
+  spoj-cookie:
+    description: Signed-in SPOJ source request Cookie header value, preferred over password.
   spoj-password:
-    description: SPOJ account password.
+    description: SPOJ account password, used only when no Cookie header is configured.
   codechef-handle:
     description: CodeChef username. Leave unset to use YAML settings or skip the judge.
   codechef-cookie:
@@ -125,6 +127,7 @@ runs:
         CP_SYNC_INPUT_TIMUS_HANDLE: ${{ inputs.timus-handle }}
         CP_SYNC_INPUT_TIMUS_PASSWORD: ${{ inputs.timus-password }}
         CP_SYNC_INPUT_SPOJ_HANDLE: ${{ inputs.spoj-handle }}
+        CP_SYNC_INPUT_SPOJ_COOKIE: ${{ inputs.spoj-cookie }}
         CP_SYNC_INPUT_SPOJ_PASSWORD: ${{ inputs.spoj-password }}
         CP_SYNC_INPUT_CODECHEF_HANDLE: ${{ inputs.codechef-handle }}
         CP_SYNC_INPUT_CODECHEF_COOKIE: ${{ inputs.codechef-cookie }}
