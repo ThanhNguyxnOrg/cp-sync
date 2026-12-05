@@ -62,6 +62,8 @@ If preview finds no submissions, check that the handle variable is set, that you
 
 ## CLI
 
+To import SPOJ or VNOJ once from Windows, use the [PowerShell import script](docs/judges.md#windows-one-time-import-for-spoj-and-vnoj). It previews first, then creates local commits and, if you confirm, opens a pull request from a new import branch. Use `-NoPush` to keep the commits local. No Actions workflow or runner is needed.
+
 The same package works outside Actions on Python 3.11+ with Git:
 
 ```sh
@@ -161,6 +163,8 @@ Settings on each judge:
 | `write_statement` | `true` | Write `README.md` next to the solution if available. Include title, problem link, and limits/tags/difficulty when available. LeetCode statement bodies are converted to Markdown. Existing READMEs are never overwritten. |
 | `solution_header` | `false` | Add metadata in language-appropriate comments. Unknown or unsupported languages retain unmodified source; existing managed solutions are not rewritten just to add headers. |
 | `credentials` | Judge defaults | Map credential keys to **environment variable names**, never values (e.g. `credentials: {session: PERSONAL_LC_SESSION}`). Keys and default names are listed in the [judge guide](docs/judges.md). |
+| `browser_profile` | Disabled | SPOJ and VNOJ only: opt in to a dedicated browser profile for [local or self-hosted runs](docs/judges.md#optional-browser-profile-for-spoj-and-vnoj-local-or-self-hosted). |
+| `browser_headless` | `true` | In browser-profile mode, set to `false` to show the browser window during sync. |
 | `base_url` | Judge default | HTTPS origin with no path. Intended for trusted DMOJ-family installations; never send a session cookie to an origin you do not control or trust. |
 | `contests` | `[]` | Additional HackerRank contest slugs. Practice (`master`) is always included. |
 | `timezone` | `UTC`; Timus: `Asia/Yekaterinburg`; CodeChef: `Asia/Kolkata` | IANA zone for timezone-less timestamps from CSES, Kattis, Timus, SPOJ, and CodeChef. Match the judge's displayed timezone; explicit offsets take precedence. AtCoder uses Unix time, and yukicoder's timezone-less timestamps are interpreted as Japan Standard Time. |
