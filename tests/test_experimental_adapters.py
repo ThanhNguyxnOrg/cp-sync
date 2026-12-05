@@ -415,8 +415,9 @@ class ExperimentalAdaptersTest(unittest.TestCase):
 
         def syllabus(contest, *rows):
             return {"status": "success", "modules": [{"submodules": [{
-                "contest_code": contest, "problems_with_status": [{"code": code, "status": status}
-                                                                  for code, status in rows],
+                "contest_code": contest, "problems_with_status": [
+                    {"code": code, "status": status, "contentType": kind} for code, status, kind in rows
+                ],
             }]}]}
 
         adapter = self.adapter("codechef", [
@@ -430,12 +431,14 @@ class ExperimentalAdaptersTest(unittest.TestCase):
               <td><a href="/practice/course/cpp/PCPP01/problems/NOODLE">NOODLE</a></td>
               <td>AC</td><td>C++</td><td><a href="/viewsolution/30">View</a></td></tr></tbody></table>
               """}),
-            (request(base + "/api/learn/syllabus/python", headers=headers), syllabus("PY01", ("LOOP", "solved"))),
+            (request(base + "/api/learn/syllabus/python", headers=headers),
+             syllabus("PY01", ("LOOP", "solved", "default"))),
             (request(base + "/api/problems/my-submissions/PY01/LOOP", headers=headers),
              {"submissions": [{"id": "10"}]}),
             detail(10, "LOOP", "bob"),
             (request(base + "/api/practice/syllabus/cpp", headers=headers), syllabus(
-                "PCPP01", ("NOODLE", "solved"), ("OLDER", "solved"), ("UNTRIED", "unattempted"),
+                "PCPP01", ("NOODLE", "solved", "default"), ("OLDER", "solved", "default"),
+                ("QUIZ", "solved", "mcq"), ("UNTRIED", "unattempted", "default"),
             )),
             (request(base + "/api/problems/my-submissions/PCPP01/NOODLE", headers=headers),
              {"submissions": [{"id": 30}, {"id": 29}, {"id": 29}]}),
@@ -443,6 +446,8 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             (request(base + "/api/problems/my-submissions/PCPP01/OLDER", headers=headers),
              {"submissions": [{"id": 20}]}),
             detail(20, "OLDER"),
+            (request(base + "/api/problems/my-submissions/PCPP01/QUIZ", headers=headers),
+             {"submissions": []}),
         ])
         with redirect_stdout(io.StringIO()) as output:
             records = adapter.list_submissions()
@@ -454,6 +459,11 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertIn("profile reports 3 solved problem(s); history exposed 2 distinct accepted problem(s)",
                       output.getvalue())
         self.assertIn("did not expose accepted submissions for every profile solve", output.getvalue())
+        self.assertIn("linked syllabuses marked 4 distinct problem(s) solved; "
+                      "2 solved course entries lack a verified accepted submission", output.getvalue())
+        self.assertIn("no verified accepted submission for solved course entry PCPP01/QUIZ (mcq)", output.getvalue())
+        self.assertIn("no verified accepted submission for solved course entry PY01/LOOP (default)", output.getvalue())
+        self.assertNotIn("course entry PCPP01/NOODLE", output.getvalue())
         self.assertFalse(adapter.http.responses)
 
     def test_codechef_loads_course_syllabus_when_recent_activity_is_empty(self):
