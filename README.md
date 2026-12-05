@@ -91,6 +91,8 @@ The workflow time does not affect submission dates. Both Git dates use the judge
 
 The workflow checks out a real branch, uses GitHub's built-in token with `contents: write`, and serializes runs. The token must be allowed to push to that branch; if it is protected, use a dedicated archive branch or set `push: 'false'` and run locally. Only run this action with credentials in a trusted workflow and checkout, never on untrusted pull-request contents. Use a private archive unless you intend to publish your solutions and have permission. Set `CP_SYNC_STATEMENTS` to `false` before publishing if you cannot redistribute problem text.
 
+If preview finds no submissions, check that the handle variable is set, that your account has submissions matching the mode and verdict filter, and that the judge exposes their source. Read the judge-specific warnings and [credential refresh instructions](docs/judges.md#collecting-and-refreshing-browser-credentials). A preview that skips a judge is not proof that its credentials work.
+
 ## CLI
 
 The same package works outside Actions on Python 3.11+ with Git:
@@ -166,6 +168,8 @@ Settings on each judge:
 | `latest` | The newest matching submission per problem and verdict. |
 | `latest-per-language` | The newest matching submission per problem, verdict and normalized language. |
 | `best` | One Accepted submission per problem, ranked by lower runtime, then lower memory. Missing metrics rank below known metrics; ties and submissions without metrics use the newest original timestamp, then ID. Non-Accepted verdicts are never eligible. |
+
+Modes keep separate state. If switching modes would reuse a managed filename (for example, both `best` and `latest` can write `solution.cpp`), choose a different `path_template` such as `platforms/{judge}/{mode}/{problem_id}/{file}` for the new mode. Changing modes does not delete or migrate earlier archives. Include a distinct problem directory to keep each statement separate; switching on statements does not by itself revisit already archived submissions.
 
 The latest/best modes replace the *managed* previous file when a better match becomes available; Git retains the old version. An inaccessible or missing winning source is not marked archived, and a later run retries it instead of committing a placeholder. Mode or path changes are archive migrations: use a separate destination or explicitly migrate the tracked state, rather than expecting old managed files to be deleted.
 

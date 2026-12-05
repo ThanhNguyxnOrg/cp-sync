@@ -70,3 +70,41 @@ jobs:
       - name: Verify live archives and print sample commits
         run: |
           python .github/verify-public-e2e.py
+
+  released-v1:
+    name: Published v1 / public Aizu archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create a fresh archive and local origin
+        run: |
+          remote="$RUNNER_TEMP/consumer.git"
+          git init --bare --initial-branch=main "$remote"
+          git -C "$remote" config receive.denyNonFastForwards true
+          git init --initial-branch=main consumer
+          git -C consumer -c user.name=Fixture -c user.email=fixture@example.invalid commit --allow-empty -m baseline
+          git -C consumer remote add origin "$remote"
+          git -C consumer push origin HEAD:refs/heads/main
+          cat > "$RUNNER_TEMP/consumer.yml" <<'YAML'
+          judges:
+            aizu:
+              since: 2022-08-27T09:49:37Z
+              max_submissions: 1
+          YAML
+      - uses: ThanhNguyxnOrg/cp-sync@v1
+        with:
+          repository-path: consumer
+          config: ${{ runner.temp }}/consumer.yml
+          aizu-handle: knuth
+      - name: Verify the published action wrote and pushed the live submission
+        run: |
+          test "$(git -C consumer rev-list --count HEAD)" = 2
+          test "$(git -C consumer log -1 --format='%aI %cI')" = '2022-08-27T09:49:37+00:00 2022-08-27T09:49:37+00:00'
+          test -s consumer/platforms/aizu/alds1-3-b/6923757.c
+          test -s consumer/platforms/aizu/alds1-3-b/README.md
+          test "$(git -C consumer rev-parse HEAD)" = "$(git --git-dir="$RUNNER_TEMP/consumer.git" rev-parse main)"
+          test -z "$(git -C consumer status --porcelain)"
+          echo 'Published v1 archived and pushed Aizu submission 6923757 with its original UTC timestamp'

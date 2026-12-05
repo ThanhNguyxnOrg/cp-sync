@@ -41,18 +41,26 @@ With the [copy-paste workflow](../examples/sync.yml), add a repository **variabl
 | SPOJ | `password` → `SPOJ_PASSWORD` | Session login, user status pages, and source downloads. |
 | CodeChef | `cookie` → `CODECHEF_COOKIE` | Account-scoped problem status pages and plaintext source. |
 
+### Collecting and refreshing browser credentials
+
+Create values under **Settings → Secrets and variables → Actions → Secrets → New repository secret** in the archive repository. Use the **Variables** tab for handles. Never paste credentials into YAML, commit them, or share browser screenshots that include them.
+
+For a guide that asks for a **Cookie header value**, stay signed in to the named judge, open DevTools → **Network**, reload the linked page, and select its authenticated request to the judge's own hostname. Under **Headers → Request Headers**, copy the value after `Cookie:` (the semicolon-separated `name=value` pairs), not the header name, a `Set-Cookie` response, or cookies for a different host. The HackerRank single-cookie option below is the exception.
+
+Browser sessions can expire or be revoked, and their lifetime depends on the judge and account. If preview reports an authentication error or cannot see submissions that the same signed-in account can see, verify the handle and then sign in again and replace the repository secret. Replace LeetCode's two values together from the same session. Do not attempt to bypass an access challenge: a valid credential does not make a blocked runner or a private submission accessible.
+
 ### LeetCode
 
 1. Sign in at [leetcode.com](https://leetcode.com/). In DevTools, open **Application/Storage → Cookies** for that site.
 2. Copy the value of `LEETCODE_SESSION` to its namesake secret. Copy the value of `csrftoken` to `LEETCODE_CSRF_TOKEN`. Do not include the cookie names in either secret.
-3. Set `handle` to your LeetCode username, not your display name. The action checks the login before it reads history. Private/locked source that cannot be retrieved remains unarchived.
+3. Set `LEETCODE_HANDLE` to your LeetCode username, not your display name. The action checks the login before it reads history. Private/locked source that cannot be retrieved remains unarchived.
 
 The adapter follows the [original Action's GraphQL flow](https://github.com/joshcai/leetcode-sync) without requiring the workflow to force-update the branch. LeetCode Global is the supported origin; the schema of other deployments is not covered.
 
 ### Codeforces
 
 1. At [Codeforces API settings](https://codeforces.com/settings/api), create a key while signed in as the account to archive.
-2. Save the key and secret as `CF_API_KEY` and `CF_API_SECRET`; set `handle` to that account's handle.
+2. Save the displayed key and secret as `CF_API_KEY` and `CF_API_SECRET`; set `CF_HANDLE` to that account's handle. If you revoke or lose the key, create a new pair and replace both secrets.
 3. The [Codeforces signature](https://codeforces.com/apiHelp) is generated for each request. The importer only accepts submissions owned by the handle and defers contests whose public contest metadata is not finished. It will not substitute a public code scrape if the authorized source is not present.
 
 For a metadata-only preview without credentials, use `public_only: true` with dry-run. The action queries the public submission history without requesting any source. CI uses this setting to run the composite action from a GitHub-hosted runner.
@@ -69,7 +77,7 @@ Observed source-page HTTP 403 responses came from CloudFront (`Server: CloudFron
 
 1. Sign in at [hackerrank.com](https://www.hackerrank.com/) and visit [your community submission history](https://www.hackerrank.com/submissions/all). This adapter does not archive company assessments.
 2. In DevTools, use **Application/Storage → Cookies** to copy the `_hrank_session` value or **Network → Request Headers** to copy the whole Cookie header **value** into `HR_COOKIE`. This HttpOnly cookie is not available from `document.cookie`.
-3. Set `handle` to your username. Practice is included; optionally name other contests with `contests: [projecteuler]`. If the endpoint returns 403/404 for an optional contest, that scope is skipped with a warning.
+3. Set `HR_USERNAME` to your username. Practice is included; optionally name other contests with `contests: [projecteuler]`. If the endpoint returns 403/404 for an optional contest, that scope is skipped with a warning.
 4. Dry-run first and confirm the listed paths match your submissions. If submissions appear in the browser but the run fails on the history feed or reports missing code, refresh the cookie and try again.
 
 The [observed community REST endpoints](https://github.com/muhammadali382/hackersync/blob/main/docs/hackerrank-api-notes.md) are not an official API. The adapter verifies account ownership, rejects mismatched details/assessments, validates pagination, and treats an unexpectedly empty history as a session/feed problem. It does not use solved challenge summaries as submissions or invent timestamps for incomplete records.
@@ -77,7 +85,7 @@ The [observed community REST endpoints](https://github.com/muhammadali382/hacker
 ### DMOJ and VNOJ (VNOJ experimental)
 
 1. Sign in at [DMOJ](https://dmoj.ca/) or [VNOJ](https://oj.vnoi.info/) and open a result whose source you can view. In DevTools **Network**, copy the Cookie header **value** for a request to that judge.
-2. Put the value in `DMOJ_COOKIE` or `VNOJ_COOKIE` and set the corresponding judge handle. For a trusted compatible instance, set `base_url: https://your-judge.example` and use a separate same-origin cookie.
+2. Put the value in `DMOJ_COOKIE` or `VNOJ_COOKIE` and set `DMOJ_HANDLE` or `VNOJ_HANDLE`. For a trusted compatible instance, set `base_url: https://your-judge.example` and use a separate same-origin cookie.
 
 The [DMOJ server implementation](https://github.com/DMOJ/online-judge) exposes `/api/v2/submissions` and `/src/<id>/raw`, with source visibility subject to the site's access rules. Compatible instances can differ in pagination, visibility, or access from GitHub runners.
 
@@ -86,7 +94,7 @@ VNOJ returned HTTP 403 and `CF-Mitigated: challenge` for both its API and home p
 ### CSES (experimental)
 
 1. Sign in at [CSES](https://cses.fi/) and open its Problem Set. In DevTools **Network**, copy the Cookie header **value** to `CSES_COOKIE`.
-2. Set `handle` to the account name shown in the header, or to the numeric ID in your account URL (quoted). If a result's displayed submission time does not contain a UTC offset, match `timezone` to the display.
+2. Set `CSES_HANDLE` to the account name shown in the header, or to the numeric ID in your account URL (quote the ID if using YAML). If a result's displayed submission time does not contain a UTC offset, match `timezone` to the display.
 3. Start with a dry run. CSES exposes no official bulk history API: the adapter visits solved task pages and reads the linked verdict, timestamp, language and code from individual result pages. Only results exposed in those pages can be imported. This method is slower and sensitive to markup changes.
 
 ### Aizu Online Judge
@@ -105,19 +113,19 @@ For Aizu, Library Checker and yukicoder, an authentication/access error or persi
 
 ### Kattis (experimental)
 
-Sign in at [Open Kattis](https://open.kattis.com/) and download [your `.kattisrc`](https://open.kattis.com/download/kattisrc). Set `handle` to the file's username and put only its token in `KATTIS_TOKEN`. Do not upload the file or copy its server URLs into the workflow. The adapter uses the [official CLI's script login](https://github.com/Kattis/kattis-cli/blob/master/submit.py), [AutoKattis's paginated submissions tab](https://github.com/RussellDash332/autokattis), and the [community downloader's source links](https://github.com/0xecho/KattisSubmissionsDownloader). It archives accepted single-file submissions only. Multi-file submissions are skipped rather than archived incompletely.
+Sign in at [Open Kattis](https://open.kattis.com/) and download [your `.kattisrc`](https://open.kattis.com/download/kattisrc). In the `[user]` section, copy the `username` value to `KATTIS_HANDLE` and the `token` value to `KATTIS_TOKEN`. Do not upload the file or copy its server URLs into the workflow. If the token stops working, download the file again and check that you used the current token for the same account. The adapter uses the [official CLI's script login](https://github.com/Kattis/kattis-cli/blob/master/submit.py), [AutoKattis's paginated submissions tab](https://github.com/RussellDash332/autokattis), and the [community downloader's source links](https://github.com/0xecho/KattisSubmissionsDownloader). It defaults to Accepted and only archives submissions with a single accessible source file.
 
 ### Timus (experimental)
 
-Set `handle` to your quoted numeric JUDGE_ID and save the account password as `TIMUS_PASSWORD`. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your recent submissions have code links. The adapter reads the main archive status pages filtered by author and follows the server's next cursor. It sends credentials in the HTTPS source form body, not as query parameters, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). The example uses `Asia/Yekaterinburg`; confirm it matches the status page's displayed time before enabling writes. Contest history outside the main archive is not included.
+Find the numeric JUDGE_ID assigned to your account (also the `id` in your Timus author profile URL). Put it in `TIMUS_HANDLE` and save the Timus account password as `TIMUS_PASSWORD`. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your recent submissions have code links. The adapter reads the main archive status pages filtered by author and follows the server's next cursor. It sends credentials in the HTTPS source form body, not as query parameters, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). The example uses `Asia/Yekaterinburg`; confirm it matches the status page's displayed time before enabling writes. Contest history outside the main archive is not included.
 
 ### SPOJ (experimental)
 
-Set `handle` to your SPOJ username and put the site password in `SPOJ_PASSWORD`. The adapter submits the same-origin login form and uses the resulting session for status and source requests. See the [community status-page downloader](https://github.com/dipta007/spoj-code-downloader) and the [community source-download route](https://github.com/sanchitnarula/SPOJ-Solution-Downloader). If the expected source route returns 404, the adapter tries the documented community download variant. A browser verification challenge is not bypassed.
+Confirm that you can sign in at [SPOJ](https://www.spoj.com/) with your SPOJ username and password. Set `SPOJ_HANDLE` to that username and put the site password in `SPOJ_PASSWORD`. The adapter submits the same-origin password login form; it does not run a third-party sign-in flow. See the [community status-page downloader](https://github.com/dipta007/spoj-code-downloader) and the [community source-download route](https://github.com/sanchitnarula/SPOJ-Solution-Downloader). If the expected source route returns 404, the adapter tries the documented community download variant. A browser verification challenge is not bypassed.
 
 ### CodeChef (experimental)
 
-Sign in at [CodeChef](https://www.codechef.com/), open one of your accepted submissions, and copy the Cookie header **value** for the same origin to `CODECHEF_COOKIE`. Set `handle` to your username. The adapter follows account-scoped status links in the solved-problems section, reads accepted rows with original timestamps, and requests `viewplaintext` for those IDs. It follows the [community history scraper](https://github.com/th3c0d3br34ker/submissions-scraper-selenium) and [CodeSync plaintext source flow](https://github.com/rithikg24/CodeSync). Only submissions reachable from the rendered profile links are covered; the adapter does not infer dates from solved summaries. Refresh the session if the site denies access.
+Sign in at [CodeChef](https://www.codechef.com/), open one of your accepted submissions, and copy the Cookie header **value** for the same origin to `CODECHEF_COOKIE`. Set `CODECHEF_HANDLE` to your username. The adapter follows account-scoped status links in the solved-problems section, reads accepted rows with original timestamps, and requests `viewplaintext` for those IDs. It follows the [community history scraper](https://github.com/th3c0d3br34ker/submissions-scraper-selenium) and [CodeSync plaintext source flow](https://github.com/rithikg24/CodeSync). Only submissions reachable from the rendered profile links are covered; the adapter does not infer dates from solved summaries. Refresh the session if the site denies access.
 
 For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. Problem statements are best effort: access controls or markup changes on these sites can prevent copying them.
 
@@ -144,6 +152,6 @@ These are research findings, not claims that a service has no API or that it is 
 
 Public checks confirmed Codeforces `user.status` and normal/gym contest lists, AtCoder Problems history and its inclusive cursor, DMOJ's filtered API v2 submission listing, and the public CSES task and list pages. VNOJ API and an AtCoder source page returned HTTP 403 from the development environment. DMOJ source without a signed-in session returned HTTP 403. Authenticated LeetCode, Codeforces source, HackerRank, DMOJ/VNOJ source, and CSES results were tested with fixtures, not a real logged-in session.
 
-Aizu page 0 and page 1, a public Aizu review, filtered Library Checker history and source detail, and two filtered yukicoder pages plus a raw source response were checked live without credentials. Private sources, other regions, and hosted-runner reachability for these endpoints were not verified.
+The [live archive workflow](../.github/workflows/e2e.yml) checks GitHub-hosted access to selected public Aizu, Library Checker, and yukicoder submissions. It writes and pushes to runner-local Git repositories without publishing the test archives. It also checks Codeforces public metadata in preview mode and separately exercises the published `@v1` with public Aizu data. These checks do not cover private source or access from every region.
 
 Timus public status pagination and the source authentication form were checked live. Public SPOJ probes received a Cloudflare challenge, CodeChef requests returned HTTP 403, and the public Kattis probe did not expose an authenticated submission table. These are observations from development, not global availability claims. The four new authenticated flows were tested with fixtures, not with real credentials or on a hosted runner.

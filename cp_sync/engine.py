@@ -46,7 +46,8 @@ def file_fields(submission, judge):
     if judge.mode == "all-accepted":
         fields["file"] = f"{fields['submission_id']}.{fields['ext']}"
     else:
-        stem = f"solution-{fields['lang']}" if judge.mode == "latest-per-language" and judge.name != "leetcode" else "solution"
+        distinguish_language = judge.name != "leetcode" or fields["ext"] == "txt"
+        stem = f"solution-{fields['lang']}" if judge.mode == "latest-per-language" and distinguish_language else "solution"
         fields["file"] = f"{stem}.{fields['ext']}"
     return fields
 
@@ -67,7 +68,7 @@ def solution_path(fields, judge):
 
 def rank(submission, mode):
     sid = submission.submission_id
-    tie = [int(submission.submitted_at.timestamp()), int(sid) if sid.isdigit() else -1, sid]
+    tie = [submission.submitted_at.timestamp(), int(sid) if sid.isdigit() else -1, sid]
     if mode != "best":
         return tie
     score, runtime, memory = map(number, (submission.score, submission.runtime, submission.memory))
@@ -104,8 +105,12 @@ def select(submissions, judge, entries, existing_ids):
         slot = group(item, judge.mode)
         quality = rank(item, judge.mode)[start:]
         current = entries.get(slot)
-        if current and quality <= current["rank"][start:]:
-            continue
+        if current:
+            current_rank = current["rank"][start:]
+            if current.get("submitted_at"):
+                current_rank[-3] = timestamp(current["submitted_at"]).timestamp()
+            if quality <= current_rank:
+                continue
         if judge.mode == "all-accepted" and item.submission_id in existing_ids:
             continue
         if slot not in groups or quality > rank(groups[slot], judge.mode)[start:]:
@@ -187,6 +192,7 @@ def run(git, config, *, dry_run=False, adapters=None):
         raise SyncError("state_file and stats_readme must be distinct")
     state = load_state(state_path)
     tracked = set(git.run("ls-files", "-z").rstrip("\0").split("\0"))
+    managed_paths = {entry["path"] for archive in state["archives"].values() for entry in archive.values()}
     pending = []
     for judge in config.judges:
         adapter = (adapters or ADAPTERS)[judge.name](judge)
@@ -218,6 +224,12 @@ def run(git, config, *, dry_run=False, adapters=None):
         old = git.path(current["path"]) if current else None
         if solution in (state_path, stats):
             raise SyncError("solution path overlaps a state or stats file")
+        if not item.code or not item.code.strip():
+            print(f"{judge.name}: source unavailable for {item.submission_id}; will retry later")
+            continue
+        if relative in managed_paths and solution != old:
+            raise SyncError(f"refusing to overwrite an archive path owned by another slot: {relative}; "
+                            "choose a distinct path_template for each problem, submission or mode")
         allow_legacy = cutoff and relative in tracked and old is None and item.verdict == "accepted"
         if allow_legacy and item.submitted_at <= cutoff:
             continue
@@ -227,9 +239,6 @@ def run(git, config, *, dry_run=False, adapters=None):
             ):
                 continue
             raise SyncError(f"refusing to overwrite an existing archive path: {relative}")
-        if not item.code or not item.code.strip():
-            print(f"{judge.name}: source unavailable for {item.submission_id}; will retry later")
-            continue
         message = render(judge.commit_message, fields).strip()
         if not message:
             raise SyncError("commit message cannot be empty")
@@ -240,6 +249,7 @@ def run(git, config, *, dry_run=False, adapters=None):
                 raise SyncError("problem statement overlaps another archive file")
         counts[judge.name] += 1
         print(f"{'Would archive' if dry_run else 'Archiving'} {relative}")
+        managed_paths.add(relative)
         if dry_run:
             continue
         text = None
@@ -258,6 +268,7 @@ def run(git, config, *, dry_run=False, adapters=None):
             if old in (state_path, stats):
                 raise SyncError("existing archive state points at a state or stats file")
             old.unlink()
+            managed_paths.discard(current["path"])
             paths.add(current["path"])
         if statement and text:
             write(statement, text)

@@ -184,6 +184,48 @@ class EngineTests(unittest.TestCase):
         self.assertFalse((folder / "README.md").exists())
         self.assertEqual(self.execute(config, feeds), 0)
 
+    def test_latest_uses_fractional_timestamps_and_reads_whole_second_state_ranks(self):
+        config = Config([JudgeConfig("aizu", handle="alice", mode="latest")])
+        older = record("aizu", 9, 1700000000.1)
+        newer = record("aizu", 1, 1700000000.9)
+        self.assertEqual(self.execute(config, {"aizu": [older, newer]}), 1)
+        state_path = self.work / ".cp-sync/state.json"
+        state = json.loads(state_path.read_text())
+        entry = next(iter(next(iter(state["archives"].values())).values()))
+        self.assertEqual(entry["id"], "1")
+        entry["rank"][-3] = 1700000000
+        state_path.write_text(json.dumps(state))
+        self.git.run("add", "--", ".cp-sync/state.json")
+        self.git.run("commit", "-m", "simulate an existing whole-second rank")
+        self.assertEqual(self.execute(config, {"aizu": [older, newer]}), 0)
+
+    def test_leetcode_keeps_unknown_languages_with_the_same_extension_apart(self):
+        config = Config([JudgeConfig("leetcode", handle="alice", mode="latest-per-language")])
+        feeds = {"leetcode": [record("leetcode", 1, 1700000000, language="COBOL"),
+                              record("leetcode", 2, 1700000001, language="Fortran")]}
+        self.assertEqual(self.execute(config, feeds), 2)
+        folder = self.work / "platforms/leetcode/problem-problem"
+        self.assertTrue((folder / "solution-cobol.txt").is_file())
+        self.assertTrue((folder / "solution-fortran.txt").is_file())
+
+    def test_rejects_colliding_slots_even_in_preview_or_with_identical_source(self):
+        judge = JudgeConfig("aizu", handle="alice", path_template="archive/solution.cpp")
+        config = Config([judge])
+        first = record("aizu", 1, 1700000000)
+        second = record("aizu", 2, 1700000001, code=first.code)
+        feeds = {"aizu": [first, second]}
+        with self.assertRaisesRegex(SyncError, "owned by another slot"):
+            self.execute(config, feeds, dry_run=True)
+        self.assertEqual(self.execute(config, {"aizu": [first]}), 1)
+        with self.assertRaisesRegex(SyncError, "owned by another slot"):
+            self.execute(config, feeds)
+        judge.mode = "latest"
+        with self.assertRaisesRegex(SyncError, "owned by another slot"):
+            self.execute(config, feeds)
+        judge.path_template = "archive/{mode}/solution.cpp"
+        self.assertEqual(self.execute(config, feeds), 1)
+        self.assertEqual(self.execute(config, feeds), 0)
+
     def test_verdict_backfill_and_statement_failure_are_incremental(self):
         judge = JudgeConfig("aizu", handle="alice")
         config = Config([judge])
