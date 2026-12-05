@@ -145,3 +145,13 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - docs: use the stable v1 import script ([bde7bfb](https://github.com/ThanhNguyxnOrg/cp-sync/commit/bde7bfbbc2d97a94b5b933ae76e63f51b38c9373))
 - docs(codechef): explain exact recent activity timestamps ([f6341c6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/f6341c6bdead79d026d14dca52fa10d2b7b90984))
 
+## [1.6.1] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- use consistent Kattis request headers ([33421a5](https://github.com/ThanhNguyxnOrg/cp-sync/commit/33421a5558b1b8431ed7b5d2c54190eaea79f252))
+
+### Other changes
+
+- docs: clarify Timus source diagnostics ([5db5a18](https://github.com/ThanhNguyxnOrg/cp-sync/commit/5db5a183fed0ea09e4a46bb625fcfafaaf4ec324))
+
