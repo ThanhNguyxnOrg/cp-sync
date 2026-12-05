@@ -94,3 +94,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - prepare archive sync for live testing ([3b5f238](https://github.com/ThanhNguyxnOrg/cp-sync/commit/3b5f2382e01eb3e811bd2c267eb1a9a59fd88acd))
 
+## [1.4.1] - 2026-12-05
+
+### Bug Fixes and Performance
+
+- separate author and private Judge IDs ([f09ff00](https://github.com/ThanhNguyxnOrg/cp-sync/commit/f09ff002d458f089d594338223ec838f68e44045))
+
