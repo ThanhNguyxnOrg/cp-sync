@@ -12,17 +12,19 @@ class Kattis(ExperimentalWebAdapter):
     base_url = "https://open.kattis.com"
 
     def history(self):
-        token = self.config.secret("token", "KATTIS_TOKEN", optional=True)
+        token = (self.config.secret("token", "KATTIS_TOKEN", optional=True) or "").strip()
         if not token:
             raise Unavailable("set the Kattis token from .kattisrc")
-        login = self.http.request("POST", self.base + "/login", data={
-            "user": self.handle, "token": token, "script": "true",
-        })
-        if not login.text.strip().startswith("Success"):
-            raise Unavailable("script login rejected; check the username and token from .kattisrc")
+        handle = self.handle.strip()
+        login = self.http.request(
+            "POST", self.base + "/login", headers={"User-Agent": "kattis-cli-submit"},
+            data={"user": handle, "script": "true", "token": token},
+        )
+        if login.status_code != 200:
+            raise Unavailable(f"script login returned HTTP {login.status_code}; expected HTTP 200")
         page_index = 0
         seen = set()
-        url = f"{self.base}/users/{urlpart(self.handle)}"
+        url = f"{self.base}/users/{urlpart(handle)}"
         while True:
             params = {"tab": "submissions", "page": page_index}
             if self.config.accepted_only:
