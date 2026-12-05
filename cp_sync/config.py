@@ -21,7 +21,7 @@ ACTION_CREDENTIALS = {
     "vnoj": {"cookie": "cookie"},
     "cses": {"cookie": "cookie"},
     "kattis": {"token": "token"},
-    "timus": {"password": "password"},
+    "timus": {"judge_id": "judge-id", "password": "password"},
     "spoj": {"cookie": "cookie", "password": "password"},
     "codechef": {"cookie": "cookie"},
 }
@@ -69,6 +69,13 @@ class JudgeConfig:
     @property
     def accepted_only(self):
         return self.verdicts == ("accepted",)
+
+    @property
+    def archive_handle(self):
+        if self.name != "timus":
+            return self.handle
+        match = re.fullmatch(r"([0-9]+)(?:[A-Za-z]{2})?", self.handle.strip())
+        return match[1] if match else ""
 
     def secret(self, key, default, optional=False):
         name = self.credentials.get(key, default)

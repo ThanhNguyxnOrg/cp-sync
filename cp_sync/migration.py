@@ -37,7 +37,7 @@ SPACED_EXAMPLE = re.compile(r"[^\n]+(?:\n{4}[^\n]+)+")
 
 
 def scope(judge, adapter, mode):
-    return json.dumps([judge.name, adapter.base, judge.handle.casefold(), mode])
+    return json.dumps([judge.name, adapter.base, judge.archive_handle.casefold(), mode])
 
 
 def ordered_after(rows, cursor):

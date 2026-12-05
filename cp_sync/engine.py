@@ -32,7 +32,7 @@ def render(template, fields):
 
 
 def file_fields(submission, judge):
-    fields = submission.fields(judge.mode, judge.handle)
+    fields = submission.fields(judge.mode, judge.archive_handle)
     if judge.name == "leetcode":
         fields["problem_slug"] = re.sub(
             r"[^a-zA-Z0-9_-]", "", re.sub(r"\s", "-", submission.problem_name.lower())
@@ -292,9 +292,9 @@ def run(git, config, *, dry_run=False, adapters=None):
         except JUDGE_ERRORS as error:
             warn_judge_failure(failures, judge, "setup", error)
             continue
-        archive_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), judge.mode])
+        archive_key = json.dumps([judge.name, adapter.base, judge.archive_handle.casefold(), judge.mode])
         if hasattr(adapter, "detail_outcomes"):
-            account_key = json.dumps([adapter.base, judge.handle.casefold()])
+            account_key = json.dumps([adapter.base, judge.archive_handle.casefold()])
             adapter.detail_outcomes = outcomes.setdefault(account_key, {})
         entries = state["archives"].setdefault(archive_key, {})
         for row in entries.values():
@@ -399,7 +399,7 @@ def run(git, config, *, dry_run=False, adapters=None):
         accepted_entries = {}
         prune_text = False
         if current and judge.mode != "all-accepted":
-            accepted_key = json.dumps([judge.name, adapter.base, judge.handle.casefold(), "all-accepted"])
+            accepted_key = json.dumps([judge.name, adapter.base, judge.archive_handle.casefold(), "all-accepted"])
             accepted_entries = state["archives"].get(accepted_key, {})
             prior = accepted_entries.get(current["id"])
             replacing_text = (judge.mode == "best" and entry_is_text(current)

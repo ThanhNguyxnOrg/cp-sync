@@ -117,7 +117,7 @@ For each judge, pass the listed action input under `with:` using the correspondi
 | Library Checker | `library-checker-handle` → `vars.LIBRARY_CHECKER_HANDLE` | None |
 | yukicoder | `yukicoder-handle` → `vars.YUKICODER_HANDLE` | None |
 | Kattis | `kattis-handle` → `vars.KATTIS_HANDLE` | `kattis-token` → `secrets.KATTIS_TOKEN` |
-| Timus | `timus-handle` → `vars.TIMUS_HANDLE` | `timus-password` → `secrets.TIMUS_PASSWORD` |
+| Timus | `timus-handle` → `vars.TIMUS_HANDLE` | `timus-judge-id` → `secrets.TIMUS_JUDGE_ID`<br>`timus-password` → `secrets.TIMUS_PASSWORD` |
 | SPOJ | `spoj-handle` → `vars.SPOJ_HANDLE` | `spoj-cookie` → `secrets.SPOJ_COOKIE` (preferred), or `spoj-password` → `secrets.SPOJ_PASSWORD` |
 | CodeChef | `codechef-handle` → `vars.CODECHEF_HANDLE` | `codechef-cookie` → `secrets.CODECHEF_COOKIE` |
 

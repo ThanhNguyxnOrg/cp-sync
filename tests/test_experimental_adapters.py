@@ -172,6 +172,36 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertNotIn("Submit solution", statement.body)
         self.assertFalse(adapter.http.responses)
 
+    def test_timus_uses_private_judge_id_only_in_source_form(self):
+        base = "https://acm.timus.ru"
+        status = base + "/status.aspx"
+        source = base + "/getsubmit.aspx/98.cpp"
+        row = """<tr><td class="id"><a href="getsubmit.aspx/98.cpp">98</a></td>
+            <td class="date">20:15:22 4 May 2025</td>
+            <td class="coder"><a href="author.aspx?id=7">Alice</a></td>
+            <td class="problem"><a href="problem.aspx?num=1000">1000. A+B</a></td>
+            <td class="language">G++</td><td class="verdict_ac">Accepted</td></tr>"""
+        for handle, secret in (("7AB", ""), ("7", "7AB")):
+            with self.subTest(handle=handle), patch.dict(os.environ, {"TIMUS_JUDGE_ID": secret}):
+                adapter = self.adapter("timus", [
+                    (request(status, params={"space": "1", "author": "7", "locale": "en"}),
+                     table(row, 'class="status"')),
+                    (source, response("<form></form>", "text/html")),
+                    (request(source, method="POST", data={
+                        "Action": "getsubmit", "JudgeID": "7AB", "Password": "fixture",
+                    }), response("int main() {}", "application/octet-stream")),
+                ], handle=handle)
+                item, = adapter.list_submissions()
+                self.assertEqual(adapter.source(item), "int main() {}")
+                self.assertFalse(adapter.http.responses)
+
+    def test_timus_rejects_judge_id_from_another_account_before_history(self):
+        with patch.dict(os.environ, {"TIMUS_JUDGE_ID": "8AB"}), redirect_stdout(io.StringIO()) as warnings:
+            adapter = self.adapter("timus", [], handle="7")
+            self.assertEqual(adapter.list_submissions(), [])
+        self.assertIn("must match the configured author ID", warnings.getvalue())
+        self.assertNotIn("8AB", warnings.getvalue())
+
     def test_spoj_session_status_pagination_and_download_fallback(self):
         base = "https://www.spoj.com"
         login = base + "/login/"

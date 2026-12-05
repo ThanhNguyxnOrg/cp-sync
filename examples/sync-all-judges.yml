@@ -56,6 +56,7 @@ jobs:
           kattis-handle: ${{ vars.KATTIS_HANDLE }}
           kattis-token: ${{ secrets.KATTIS_TOKEN }}
           timus-handle: ${{ vars.TIMUS_HANDLE }}
+          timus-judge-id: ${{ secrets.TIMUS_JUDGE_ID }}
           timus-password: ${{ secrets.TIMUS_PASSWORD }}
           spoj-handle: ${{ vars.SPOJ_HANDLE }}
           spoj-cookie: ${{ secrets.SPOJ_COOKIE }}
