@@ -584,6 +584,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((folder / "solution.c").read_text(), best.code + "\n")
         self.assertEqual(sorted(path.name for path in folder.iterdir()),
                          ["README.md", "solution-11.cpp", "solution.c"])
+        settings.judges[0].handle = "7AB"
         self.assertEqual(self.execute(settings, feeds), 0)
 
         new = record("timus", 13, 1700000010, problem_id="1001", problem_name="Reverse Root",
@@ -595,6 +596,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.git.run("log", "-1", "--format=%at %ct %an %s").strip(),
                          "1700000010 1700000010 Archive Owner "
                          "[Timus] 1001. Reverse Root - Runtime 15 ms, Memory 936 KB")
+        self.assertNotIn("7ab", (self.work / settings.state_file).read_text().casefold())
         self.assertEqual(self.execute(settings, feeds), 0)
 
     def test_migration_keeps_programs_and_text_files_that_do_not_match_the_submission(self):

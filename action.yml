@@ -72,7 +72,9 @@ inputs:
   kattis-token:
     description: Open Kattis token from .kattisrc.
   timus-handle:
-    description: Numeric Timus JUDGE_ID. Leave unset to use YAML settings or skip the judge.
+    description: Public numeric Timus author ID. Leave unset to use YAML settings or skip the judge.
+  timus-judge-id:
+    description: Private full Timus Judge ID, including the two-letter suffix.
   timus-password:
     description: Timus account password.
   spoj-handle:
@@ -128,6 +130,7 @@ runs:
         CP_SYNC_INPUT_KATTIS_HANDLE: ${{ inputs.kattis-handle }}
         CP_SYNC_INPUT_KATTIS_TOKEN: ${{ inputs.kattis-token }}
         CP_SYNC_INPUT_TIMUS_HANDLE: ${{ inputs.timus-handle }}
+        CP_SYNC_INPUT_TIMUS_JUDGE_ID: ${{ inputs.timus-judge-id }}
         CP_SYNC_INPUT_TIMUS_PASSWORD: ${{ inputs.timus-password }}
         CP_SYNC_INPUT_SPOJ_HANDLE: ${{ inputs.spoj-handle }}
         CP_SYNC_INPUT_SPOJ_COOKIE: ${{ inputs.spoj-cookie }}

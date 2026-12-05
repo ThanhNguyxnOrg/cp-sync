@@ -19,7 +19,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Library Checker (`library-checker`) | `LIBRARY_CHECKER_HANDLE`: your [Library Checker username](#library-checker) | None |
 | yukicoder (`yukicoder`) | `YUKICODER_HANDLE`: the [numeric ID in your profile URL](#yukicoder-experimental) | None |
 | Kattis (`kattis`) | `KATTIS_HANDLE`: the username in [your `.kattisrc`](#kattis-experimental) | `KATTIS_TOKEN`: token from the same file |
-| Timus (`timus`) | `TIMUS_HANDLE`: your numeric [JUDGE_ID](#timus-experimental) | `TIMUS_PASSWORD`: your Timus account password |
+| Timus (`timus`) | `TIMUS_HANDLE`: your numeric author ID | `TIMUS_JUDGE_ID`: private full [Judge ID](#timus-experimental); `TIMUS_PASSWORD`: your Timus account password |
 | SPOJ (`spoj`) | `SPOJ_HANDLE`: your [SPOJ username](#spoj-experimental) | `SPOJ_COOKIE`: signed-in source request [Cookie header value](#spoj-experimental); alternatively, `SPOJ_PASSWORD`: your SPOJ account password |
 | CodeChef (`codechef`) | `CODECHEF_HANDLE`: your [CodeChef username](#codechef-experimental) | `CODECHEF_COOKIE`: [CodeChef Cookie header value](#codechef-experimental) |
 
@@ -37,7 +37,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Library Checker | None | Official v3 API for history and public source. |
 | yukicoder | None | Public HTML submission list and linked raw source. |
 | Kattis | `token` → `KATTIS_TOKEN` | Script login, user submission tab, and raw download links. |
-| Timus | `password` → `TIMUS_PASSWORD` | Author status pages and authenticated source form. |
+| Timus | `judge_id` → `TIMUS_JUDGE_ID`, `password` → `TIMUS_PASSWORD` | Author status pages and authenticated source form. |
 | SPOJ | `cookie` → `SPOJ_COOKIE`; `password` → `SPOJ_PASSWORD` | User status pages and authenticated source downloads. The password form is used only when no Cookie header is supplied. |
 | CodeChef | `cookie` → `CODECHEF_COOKIE` | Account-scoped problem status pages and plaintext source. |
 
@@ -126,7 +126,7 @@ In GitHub Actions, use a repository variable for `KATTIS_HANDLE` and a repositor
 
 ### Timus (experimental)
 
-Put the numeric JUDGE_ID assigned by Timus (the number in `author.aspx?id=...`, not your display name) in the repository variable `TIMUS_HANDLE`. Store the Timus password for that same account in the repository secret `TIMUS_PASSWORD`. No browser cookie is needed. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your accepted submissions have source links. The adapter follows the main archive's author-filtered history and submits the credentials in the HTTPS source form body, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). It defaults to one best accepted solution per problem and interprets status times in `Asia/Yekaterinburg`; confirm the displayed timezone before enabling writes. Contest history outside the main archive is not included.
+Put the number in `author.aspx?id=...` (the public author ID, not your display name) in the repository variable `TIMUS_HANDLE`. Store the full Judge ID, including its two-letter suffix, in the repository secret `TIMUS_JUDGE_ID`, and the password for that account in `TIMUS_PASSWORD`. Do not put the full Judge ID in a repository variable: Timus's submission form accepts it without a password. No browser cookie is needed. Follow the [Timus FAQ](https://acm.timus.ru/faq.aspx?locale=en) to recover your credentials or confirm that your accepted submissions have source links. The adapter uses only the numeric author ID for public history and the full Judge ID and password for the HTTPS source form, following the [TimusSave form flow](https://github.com/pengw0048/TimusSave). It defaults to one best accepted solution per problem and interprets status times in `Asia/Yekaterinburg`; confirm the displayed timezone before enabling writes. Contest history outside the main archive is not included.
 
 ### SPOJ (experimental)
 
@@ -156,7 +156,7 @@ The `verdicts` filter applies only to completed submissions exposed by the judge
 | No judge configured or a missing credential | Check the action input is present under `with:`, the handle exists in **Variables**, and the exact credential name exists in **Secrets** in the archive repository. An empty handle usually leaves the judge disabled. |
 | LeetCode session/CSRF error, HackerRank empty history, or CSES account mismatch | Confirm the variable matches the signed-in account. Recapture the named cookie(s) or header from the correct hostname; replace both LeetCode values from the same session. |
 | Codeforces API failure or metadata but no source | Verify the handle and both values against the account's API settings. Try an owned submission from a finished contest; the API may omit source. |
-| Kattis script login rejected; Timus raw source unavailable; SPOJ source unavailable or login rejected | Recheck the Kattis `[user]` token and username, the Timus numeric JUDGE_ID and password, or the SPOJ username and Cookie header (or site password if no cookie is configured). Confirm the same submission has viewable code in the browser. |
+| Kattis script login rejected; Timus raw source unavailable; SPOJ source unavailable or login rejected | Recheck the Kattis `[user]` token and username, the Timus full Judge ID and password, or the SPOJ username and Cookie header (or site password if no cookie is configured). Confirm the same submission has viewable code in the browser. |
 | DMOJ/VNOJ/CodeChef source denied, `HTTP 403`, an edge challenge, or `HTTP 429` | Confirm signed-in browser access first. Refresh an expired session if needed. For a runner challenge or rate limit, retry later; do not bypass it. Some judges or submissions may remain unavailable. |
 | `Would archive 0 submission(s)` or `source unavailable` | Check warnings, account, verdict/mode/language filters, `since`, visibility, and whether state already includes the submission. A green job or an empty result alone does not verify credentials. |
 | HackerRank reports moving or unstable submission history | The feed changed during offset pagination. cp-sync rechecks it once, deduplicates owned submissions, and retries any unseen records on a later run. |

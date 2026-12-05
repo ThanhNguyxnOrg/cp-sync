@@ -17,13 +17,17 @@ class Timus(ExperimentalWebAdapter):
     base_url = "https://acm.timus.ru"
 
     def history(self):
-        if not re.fullmatch(r"[0-9]+", self.handle):
-            raise Unavailable("handle must be the numeric Timus author ID")
+        author = self.config.archive_handle
+        if not author:
+            raise Unavailable("handle must be the numeric Timus author ID or the full Judge ID")
+        self.judge_id = (self.config.secret("judge_id", "TIMUS_JUDGE_ID", optional=True) or self.handle).strip()
+        if not re.fullmatch(rf"{author}(?:[A-Za-z]{{2}})?", self.judge_id):
+            raise Unavailable("the Timus Judge ID must match the configured author ID")
         self.password = self.config.secret("password", "TIMUS_PASSWORD", optional=True)
         if not self.password:
             raise Unavailable("set the Timus account password")
         url = self.base + "/status.aspx"
-        params = {"space": "1", "author": self.handle, "locale": "en"}
+        params = {"space": "1", "author": author, "locale": "en"}
         cursors = set()
         while True:
             page = self.page(url, params=params)
@@ -42,7 +46,7 @@ class Timus(ExperimentalWebAdapter):
                 id_cell = row.select_one("td.id")
                 sid = id_cell.get_text(strip=True)
                 problem_url = self.local_url(url, problem["href"])
-                if (owner_id != [self.handle] or not sid.isascii() or not sid.isdigit()
+                if (owner_id != [author] or not sid.isascii() or not sid.isdigit()
                         or not problem_id or not problem_url):
                     continue
                 source_url = f"{self.base}/getsubmit.aspx?id={sid}"
@@ -81,7 +85,7 @@ class Timus(ExperimentalWebAdapter):
     def public_source(self, submission):
         self.http.request("GET", submission.url)
         code = self.download(submission.url, method="POST", data={
-            "Action": "getsubmit", "JudgeID": self.handle, "Password": self.password,
+            "Action": "getsubmit", "JudgeID": self.judge_id, "Password": self.password,
         })
         if code is None:
             self.warn_once("source-auth", "Timus did not return raw source; check the JUDGE_ID and password")
