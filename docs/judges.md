@@ -18,7 +18,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Aizu Online Judge (`aizu`) | `AIZU_HANDLE`: your [Aizu user ID](#aizu-online-judge) | None |
 | Library Checker (`library-checker`) | `LIBRARY_CHECKER_HANDLE`: your [Library Checker username](#library-checker) | None |
 | yukicoder (`yukicoder`) | `YUKICODER_HANDLE`: the [numeric ID in your profile URL](#yukicoder-experimental) | None |
-| Kattis (`kattis`) | `KATTIS_HANDLE`: the username in [your `.kattisrc`](#kattis-experimental) | `KATTIS_TOKEN`: token from the same file |
+| Kattis (`kattis`) | `KATTIS_HANDLE`: your [Open Kattis username](#kattis-experimental) | `KATTIS_COOKIE`: signed-in cookie; alternatively, `KATTIS_PASSWORD`: your Open Kattis password |
 | Timus (`timus`) | `TIMUS_HANDLE`: your numeric author ID | `TIMUS_JUDGE_ID`: private full [Judge ID](#timus-experimental); `TIMUS_PASSWORD`: your Timus account password |
 | SPOJ (`spoj`) | `SPOJ_HANDLE`: your [SPOJ username](#spoj-experimental) | `SPOJ_COOKIE`: signed-in source request [Cookie header value](#spoj-experimental); alternatively, `SPOJ_PASSWORD`: your SPOJ account password |
 | CodeChef (`codechef`) | `CODECHEF_HANDLE`: your [CodeChef username](#codechef-experimental) | `CODECHEF_COOKIE`: [CodeChef Cookie header value](#codechef-experimental) |
@@ -37,7 +37,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Aizu Online Judge | None | Public submission records and public source reviews. |
 | Library Checker | None | Official v3 API for history and public source. |
 | yukicoder | None | Public HTML submission list and linked raw source. |
-| Kattis | `token` → `KATTIS_TOKEN` | Script login, user submission tab, and raw download links. |
+| Kattis | `cookie` → `KATTIS_COOKIE`; `password` → `KATTIS_PASSWORD` | Web session, user submission tab, and raw download links. |
 | Timus | `judge_id` → `TIMUS_JUDGE_ID`, `password` → `TIMUS_PASSWORD` | Author status pages and authenticated source form. |
 | SPOJ | `cookie` → `SPOJ_COOKIE`; `password` → `SPOJ_PASSWORD` | User status pages and authenticated source downloads. The password form is used only when no Cookie header is supplied. |
 | CodeChef | `cookie` → `CODECHEF_COOKIE` | Account-scoped problem status pages and plaintext source. |
@@ -123,9 +123,12 @@ For Aizu, Library Checker and yukicoder, an authentication/access error or persi
 
 ### Kattis (experimental)
 
-Sign in at [Open Kattis](https://open.kattis.com/) and download [your `.kattisrc`](https://open.kattis.com/download/kattisrc). In its `[user]` section, save `username` (not the display name) as the repository variable `KATTIS_HANDLE` and `token` as the repository secret `KATTIS_TOKEN`. Pass them to the action as `kattis-handle` and `kattis-token`, respectively. No browser cookie or password is needed. Do not upload the file or copy its server URLs into the workflow.
+Set the repository variable `KATTIS_HANDLE` to your [Open Kattis](https://open.kattis.com/) username (the handle in `/users/<handle>`, not the display name) and pass it as `kattis-handle`. Set one of these Actions secrets:
 
-The adapter uses the [official CLI's script login](https://github.com/Kattis/kattis-cli/blob/master/submit.py) at `https://open.kattis.com/login`. It checks for HTTP 200, not a particular response body, and keeps the session for the submission history and source downloads.
+- `KATTIS_COOKIE` (action input `kattis-cookie`): sign in and use the [browser credential steps](#collecting-and-refreshing-browser-credentials) to copy the Cookie request header for `open.kattis.com`, or copy just the value of `KattisSiteCookie`. Refresh the secret if the session expires.
+- `KATTIS_PASSWORD` (action input `kattis-password`): your Open Kattis account password for the [email login form](https://open.kattis.com/login/email). The adapter fetches the form's CSRF token and keeps the resulting session. This option does not use a third-party sign-in flow.
+
+If both are set, the adapter uses the cookie and does not attempt password login. Store credentials only as secrets, not in repository variables, YAML files, or chat. The legacy `kattis-token` input remains accepted but is ignored: `KATTIS_TOKEN` from `.kattisrc` can authenticate the submission CLI but cannot read web submission history.
 
 By default, `best` mode archives a single Accepted solution per problem as `platforms/kattis/<problem-folder>/solution.<ext>`. The problem folder normally includes the problem ID and title slug. The adapter requires a single accessible source file and writes a statement `README.md` and any downloadable images alongside the solution when available.
 

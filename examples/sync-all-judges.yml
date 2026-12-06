@@ -55,6 +55,8 @@ jobs:
           yukicoder-handle: ${{ vars.YUKICODER_HANDLE }}
           kattis-handle: ${{ vars.KATTIS_HANDLE }}
           kattis-token: ${{ secrets.KATTIS_TOKEN }}
+          kattis-password: ${{ secrets.KATTIS_PASSWORD }}
+          kattis-cookie: ${{ secrets.KATTIS_COOKIE }}
           timus-handle: ${{ vars.TIMUS_HANDLE }}
           timus-judge-id: ${{ secrets.TIMUS_JUDGE_ID }}
           timus-password: ${{ secrets.TIMUS_PASSWORD }}

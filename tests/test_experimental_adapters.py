@@ -13,6 +13,7 @@ from test_adapters import FixtureHTTP
 from cp_sync.config import JudgeConfig
 from cp_sync.http import HTTP, HTTPError
 from cp_sync.judges import ADAPTERS
+from cp_sync.judges.kattis import WEB_USER_AGENT
 from cp_sync.model import Submission, language, timestamp
 from cp_sync.presentation import submission_summary
 
@@ -33,6 +34,9 @@ def table(row="", attrs=""):
     return f"<table {attrs}><tbody>{row}</tbody></table>"
 
 
+KATTIS_LOGIN_FORM = '<form method="post"><input type="hidden" name="csrf_token" value="fixture-csrf"></form>'
+
+
 class WebFixtureHTTP(FixtureHTTP):
     def request(self, method, url, **kwargs):
         return self.next(url, {"method": method, **kwargs})
@@ -41,19 +45,20 @@ class WebFixtureHTTP(FixtureHTTP):
 class ExperimentalAdaptersTest(unittest.TestCase):
     def adapter(self, name, fixtures, handle="alice", timezone=None):
         secrets = patch.dict(os.environ, {
-            "KATTIS_TOKEN": "fixture", "TIMUS_PASSWORD": "fixture",
+            "KATTIS_PASSWORD": "fixture-password", "TIMUS_PASSWORD": "fixture",
             "SPOJ_PASSWORD": "fixture", "CODECHEF_COOKIE": "session=fixture",
         })
         secrets.start()
         self.addCleanup(secrets.stop)
         return ADAPTERS[name](JudgeConfig(name, handle=handle, timezone=timezone), WebFixtureHTTP(*fixtures))
 
-    def test_kattis_token_pagination_and_single_file_download(self):
+    def test_kattis_cookie_pagination_and_single_file_download(self):
         base = "https://open.kattis.com"
         profile = base + "/users/alice"
+        headers = {"User-Agent": WEB_USER_AGENT, "Cookie": "KattisSiteCookie=fixture-cookie=="}
 
         def page(index, body=""):
-            return (request(profile, params={"tab": "submissions", "page": index, "status": "AC"}),
+            return (request(profile, headers=headers, params={"tab": "submissions", "page": index, "status": "AC"}),
                     '<div id="submissions-tab">' + table(body) + "</div>")
 
         def row(sid, result):
@@ -63,20 +68,18 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             <td>1/1</td><td><a href="/submissions/{sid}">View</a></td></tr>"""
 
         adapter = self.adapter("kattis", [
-            (request(base + "/login", method="POST",
-                     data={"user": "alice", "token": "fixture", "script": "true"}),
-             response("Success")),
             page(0, row(32, "Accepted") + row(31, "Wrong Answer")),
             page(1, row(30, "Accepted")), page(2),
-            (request(base + "/submissions/32", headers={"User-Agent": "kattis-cli-submit"}),
+            (request(base + "/submissions/32", headers=headers),
              '<a href="/submissions/32/source/hello.cpp">Download</a>'
              '<a href="https://elsewhere.test/submissions/32/source/fake.cpp">Ignore</a>'),
-            (request(base + "/submissions/32/source/hello.cpp", headers={"User-Agent": "kattis-cli-submit"}),
+            (request(base + "/submissions/32/source/hello.cpp", headers=headers),
              response("int main() {}")),
             (base + "/submissions/30", '<a href="/submissions/30/source/a.cpp">A</a>'
              '<a href="/submissions/30/source/b.cpp">B</a>'),
         ])
-        first, second = adapter.list_submissions()
+        with patch.dict(os.environ, {"KATTIS_COOKIE": "fixture-cookie=="}):
+            first, second = adapter.list_submissions()
         self.assertEqual([i.submission_id for i in (first, second)], ["32", "30"])
         self.assertEqual(first.submitted_at.isoformat(), "2025-05-04T18:00:00+00:00")
         self.assertEqual(language(first.language)[1], "cpp")
@@ -84,35 +87,63 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertIsNone(adapter.source(second))
         self.assertFalse(adapter.http.responses)
 
-    def test_kattis_script_login_matches_cli_and_accepts_empty_200_body(self):
+    def test_kattis_full_cookie_header_takes_precedence_over_password(self):
         base = "https://open.kattis.com"
+        cookie = "KattisSiteCookie=fixture-cookie; other=fixture-other"
+        for value in (cookie, "Cookie: " + cookie):
+            with self.subTest(value=value):
+                adapter = self.adapter("kattis", [
+                    (request(base + "/users/Alice", headers={"User-Agent": WEB_USER_AGENT, "Cookie": cookie}),
+                     table(attrs='class="table2 double-rows"')),
+                ], handle=" Alice\n")
+                with patch.dict(os.environ, {"KATTIS_COOKIE": value}), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(adapter.list_submissions(), [])
+                self.assertEqual(output.getvalue(), "")
+                self.assertFalse(adapter.http.responses)
 
-        def login_request(url, kwargs):
-            self.assertEqual(url, base + "/login")
-            self.assertEqual(kwargs["method"], "POST")
-            self.assertEqual(kwargs["headers"], {"User-Agent": "kattis-cli-submit"})
-            self.assertEqual(list(kwargs["data"].items()), [
-                ("user", "Alice"), ("script", "true"), ("token", "trimmed-token"),
-            ])
-
-        adapter = self.adapter("kattis", [
-            (login_request, response("")),
-            (base + "/users/Alice", table(attrs='class="table2 double-rows"')),
-        ], handle=" Alice\n")
-        with patch.dict(os.environ, {"KATTIS_TOKEN": " trimmed-token\r\n"}), redirect_stdout(io.StringIO()) as output:
+    def test_kattis_token_alone_warns_without_making_a_request(self):
+        adapter = self.adapter("kattis", [])
+        with patch.dict(os.environ, {
+            "KATTIS_TOKEN": "fixture-token", "KATTIS_PASSWORD": "", "KATTIS_COOKIE": "",
+        }), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(adapter.list_submissions(), [])
-        self.assertEqual(output.getvalue(), "")
-        self.assertFalse(adapter.http.responses)
+        self.assertIn("KATTIS_TOKEN cannot read Kattis history; set KATTIS_PASSWORD or KATTIS_COOKIE", output.getvalue())
+        self.assertNotIn("fixture-token", output.getvalue())
 
-    def test_kattis_history_403_logs_path_and_keeps_login_cookie_and_cli_agent(self):
+    def test_kattis_failed_password_login_does_not_fetch_history(self):
+        url = "https://open.kattis.com/login/email"
+        for failed in (
+            response(KATTIS_LOGIN_FORM, "text/html"),
+            HTTPError("open.kattis.com", 302, response=SimpleNamespace(headers={"Location": "/login/email"})),
+        ):
+            with self.subTest(failed=failed):
+                adapter = self.adapter("kattis", [
+                    (url, KATTIS_LOGIN_FORM),
+                    (request(url, method="POST"), failed),
+                ])
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(adapter.list_submissions(), [])
+                self.assertIn("Kattis email login rejected; check KATTIS_PASSWORD", output.getvalue())
+                self.assertNotIn("fixture", output.getvalue())
+                self.assertFalse(adapter.http.responses)
+
+    def test_kattis_history_403_logs_path_and_keeps_web_login_cookies_and_browser_agent(self):
         base = "https://open.kattis.com"
+        url = base + "/login/email"
         http = HTTP(interval=0)
         self.addCleanup(http.session.close)
         adapter = ADAPTERS["kattis"](JudgeConfig("kattis", handle="alice"), http)
+        form = Response()
+        form.status_code = 200
+        form._content = KATTIS_LOGIN_FORM.encode()
+        form_headers = Message()
+        form_headers["Set-Cookie"] = "csrf=fixture-cookie-csrf; Path=/; Secure"
+        form.raw = SimpleNamespace(_original_response=SimpleNamespace(msg=form_headers))
         headers = Message()
         headers["Set-Cookie"] = "session=fixture-cookie; Path=/; Secure"
         login = Response()
-        login.status_code = 200
+        login.status_code = 303
+        login.headers["Location"] = "/"
         login._content = b""
         login.raw = SimpleNamespace(_original_response=SimpleNamespace(msg=headers))
         login.cookies.set("session", "fixture-cookie")
@@ -124,23 +155,31 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         })
         forbidden.cookies.set("other", "fixture-other")
         forbidden._content = (
-            b"<title>Forbidden\nfixture-token fixture-cookie fixture-other /users/alice?hidden=value</title>"
+            b"<title>Forbidden\nfixture-password fixture-csrf fixture-cookie fixture-other "
+            b"/users/alice?hidden=value</title>"
         )
 
         def send_response(request, **kwargs):
-            result = login if request.method == "POST" else forbidden
+            result = login if request.method == "POST" else form if request.url == url else forbidden
             result.request = request
+            result.url = request.url
             return result
 
-        with patch.dict(os.environ, {"KATTIS_TOKEN": "fixture-token"}), redirect_stdout(io.StringIO()) as output:
+        with patch.dict(os.environ, {
+            "KATTIS_PASSWORD": "fixture-password", "KATTIS_COOKIE": "",
+        }), redirect_stdout(io.StringIO()) as output:
             with patch.object(http.session.get_adapter(base), "send", side_effect=send_response) as send:
                 self.assertEqual(adapter.list_submissions(), [])
-        post, get = (call.args[0] for call in send.call_args_list)
-        self.assertEqual((post.method, post.url), ("POST", base + "/login"))
+        form_request, post, get = (call.args[0] for call in send.call_args_list)
+        self.assertEqual((form_request.method, form_request.url), ("GET", url))
+        self.assertEqual((post.method, post.url), ("POST", url))
+        self.assertEqual(post.body, "csrf_token=fixture-csrf&user=alice&password=fixture-password")
+        self.assertEqual((post.headers["Origin"], post.headers["Referer"]), (base, url))
+        self.assertEqual(post.headers["Cookie"], "csrf=fixture-cookie-csrf")
         self.assertEqual((get.method, get.url), ("GET", base + "/users/alice?tab=submissions&page=0&status=AC"))
-        self.assertEqual(post.headers["User-Agent"], "kattis-cli-submit")
-        self.assertEqual(get.headers["User-Agent"], "kattis-cli-submit")
-        self.assertEqual(get.headers["Cookie"], "session=fixture-cookie")
+        for prepared in (form_request, post, get):
+            self.assertEqual(prepared.headers["User-Agent"], WEB_USER_AGENT)
+        self.assertIn("session=fixture-cookie", get.headers["Cookie"].split("; "))
         self.assertIn("history request to /users/alice failed (HTTP 403)", output.getvalue())
         self.assertNotIn("tab=submissions", output.getvalue())
         self.assertNotIn("fixture-", output.getvalue())
@@ -150,7 +189,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(diagnostic, {
             "login_cookie_names": ["session"], "history_cookie_sent": True, "server": "cloudflare",
             "cf-ray": "example-IAD", "cf-cache-status": "DYNAMIC", "content-type": "text/html; charset=UTF-8",
-            "title": "Forbidden [redacted] [redacted] [redacted] /users/alice",
+            "title": "Forbidden [redacted] [redacted] [redacted] [redacted] /users/alice",
         })
 
     def test_kattis_history_challenge_without_cookies_truncates_title(self):
@@ -162,14 +201,16 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         def send_response(request, **kwargs):
             result = Response()
             result.request = request
-            result.status_code = 200 if request.method == "POST" else 403
-            result._content = b""
+            result.status_code = 200 if request.url == base + "/login/email" else 403
+            result._content = KATTIS_LOGIN_FORM.encode() if request.method == "GET" else b""
             if result.status_code == 403:
                 result.headers["CF-Mitigated"] = "challenge"
                 result._content = b"<title>" + b"A" * 90 + b"</title>"
             return result
 
-        with patch.dict(os.environ, {"KATTIS_TOKEN": "fixture-token"}), redirect_stdout(io.StringIO()) as output:
+        with patch.dict(os.environ, {
+            "KATTIS_PASSWORD": "fixture-password", "KATTIS_COOKIE": "",
+        }), redirect_stdout(io.StringIO()) as output:
             with patch.object(http.session.get_adapter(base), "send", side_effect=send_response):
                 self.assertEqual(adapter.list_submissions(), [])
         self.assertIn("failed (HTTP 403, Cloudflare challenge)", output.getvalue())
@@ -199,7 +240,8 @@ class ExperimentalAdaptersTest(unittest.TestCase):
   2</pre></td><td><pre>Hello World!</pre></td></tr></table>
         </div>"""
         adapter = self.adapter("kattis", [
-            (base + "/login", response("Success")),
+            (base + "/login/email", KATTIS_LOGIN_FORM),
+            (request(base + "/login/email", method="POST"), response("")),
             (base + "/users/alice", '<div id="submissions-tab">' + table(attrs='class="unrelated"')
              + table(row, 'class="table2 double-rows"') + "</div>"),
             (base + "/users/alice", table('<tr><td colspan="9"></td></tr>', 'class="table2 double-rows"')),
@@ -558,7 +600,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
 
     def test_access_errors_defer_history_for_each_adapter(self):
         for judge, path in [
-            ("kattis", "/login"), ("timus", "/status.aspx"),
+            ("kattis", "/login/email"), ("timus", "/status.aspx"),
             ("spoj", "/login/"), ("codechef", "/users/alice"),
         ]:
             base = ADAPTERS[judge].base_url
@@ -573,16 +615,18 @@ class ExperimentalAdaptersTest(unittest.TestCase):
                     self.assertIn("without writing partial history", output.getvalue())
                     self.assertFalse(adapter.http.responses)
 
-    def test_kattis_rejected_login_and_spoj_unsafe_form_are_not_archived(self):
+    def test_kattis_and_spoj_unsafe_login_forms_are_not_archived(self):
         kattis = self.adapter("kattis", [
-            ("https://open.kattis.com/login", HTTPError("open.kattis.com", 403)),
+            ("https://open.kattis.com/login/email", KATTIS_LOGIN_FORM.replace(
+                '<form method="post">', '<form method="post" action="https://elsewhere.test/login">',
+            )),
         ])
         spoj = self.adapter("spoj", [("https://www.spoj.com/login/",
                                      '<form id="login-form" action="https://elsewhere.test/login"></form>')])
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(kattis.list_submissions(), [])
             self.assertEqual(spoj.list_submissions(), [])
-        self.assertIn("history request to /login failed (HTTP 403)", output.getvalue())
+        self.assertIn("unexpected Kattis email login target", output.getvalue())
         self.assertIn("unexpected SPOJ login target", output.getvalue())
         self.assertNotIn("fixture", output.getvalue())
 

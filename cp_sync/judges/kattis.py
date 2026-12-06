@@ -12,13 +12,15 @@ from .experimental import ExperimentalWebAdapter, Unavailable
 PROBLEM_PATH = re.compile(r"/(?:contests/[^/]+/)?problems/([a-z0-9_-]+)/?")
 INLINE_MATH = re.compile(r"\\\((.+?)\\\)", re.S)
 DIAGNOSTIC_HEADERS = ("server", "cf-ray", "cf-mitigated", "cf-cache-status", "content-type")
+WEB_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+LOGIN_FORM = "form[method=post i]:has(input[type=hidden i][name=csrf_token])"
 
 
-def history_403_diagnostic(login, response, token):
+def history_403_diagnostic(login, response, credentials):
     request = response.request
     cookie_header = request.headers.get("Cookie", "")
-    login_cookies = list(login.cookies)
-    secrets = {token, urlsplit(request.url).query}
+    login_cookies = list(login.cookies) if login is not None else []
+    secrets = {*credentials, urlsplit(request.url).query}
     secrets.update(cookie.value for cookie in (*login_cookies, *response.cookies))
     secrets.update(part.partition("=")[2].strip().strip('"') for part in cookie_header.split(";"))
     redactions = {
@@ -49,13 +51,13 @@ class Kattis(ExperimentalWebAdapter):
 
     def __init__(self, config, http=None):
         super().__init__(config, http)
-        self.headers = {"User-Agent": "kattis-cli-submit"}
+        self.headers = {"User-Agent": WEB_USER_AGENT}
 
     def page(self, url, **kwargs):
         return super().page(url, headers=self.headers, **kwargs)
 
     @contextmanager
-    def history_request(self, url, *, login=None, token=None):
+    def history_request(self, url, *, credentials=None, login=None):
         try:
             yield
         except HTTPError as error:
@@ -65,23 +67,54 @@ class Kattis(ExperimentalWebAdapter):
             if error.blocked_by:
                 detail += f", {error.blocked_by}"
             message = f"history request to {urlsplit(url).path} failed ({detail})"
-            if error.status == 403 and login is not None and error.response is not None:
-                message += f"; {history_403_diagnostic(login, error.response, token)}"
+            if error.status == 403 and credentials is not None and error.response is not None:
+                message += f"; {history_403_diagnostic(login, error.response, credentials)}"
             raise Unavailable(message) from None
 
+    def web_login(self, handle, password):
+        url = self.base + "/login/email"
+        with self.history_request(url):
+            form = self.page(url).select_one(LOGIN_FORM)
+            if form is None or not (csrf := form.select_one("input[type=hidden i][name=csrf_token]").get("value")):
+                raise Unavailable("Kattis email login form or CSRF token not found")
+            if self.local_url(url, form.get("action") or url) != url:
+                raise Unavailable("unexpected Kattis email login target")
+            headers = self.headers | {"Origin": self.base, "Referer": url}
+            try:
+                login = self.http.request(
+                    "POST", url, headers=headers, data={"csrf_token": csrf, "user": handle, "password": password},
+                )
+            except HTTPError as error:
+                if error.blocked_by or error.status not in (302, 303) or error.response is None:
+                    raise
+                login = error.response
+                target = self.local_url(url, login.headers.get("Location", ""))
+                if not target or urlsplit(target).path.startswith("/login"):
+                    raise Unavailable("Kattis email login rejected; check KATTIS_PASSWORD") from None
+            else:
+                if BeautifulSoup(login.text, "html.parser").select_one(LOGIN_FORM):
+                    raise Unavailable("Kattis email login rejected; check KATTIS_PASSWORD")
+        return login, (password, csrf)
+
     def history(self):
-        token = (self.config.secret("token", "KATTIS_TOKEN", optional=True) or "").strip()
-        if not token:
-            raise Unavailable("set the Kattis token from .kattisrc")
         handle = self.handle.strip()
-        login_url = self.base + "/login"
-        with self.history_request(login_url):
-            login = self.http.request(
-                "POST", login_url, headers=self.headers,
-                data={"user": handle, "script": "true", "token": token},
-            )
-        if login.status_code != 200:
-            raise Unavailable(f"script login at /login returned HTTP {login.status_code}; expected HTTP 200")
+        self.headers.pop("Cookie", None)
+        cookie = (self.config.secret("cookie", "KATTIS_COOKIE", optional=True) or "").strip()
+        login = None
+        credentials = ()
+        if cookie:
+            match = re.match(r"Cookie:\s*", cookie, re.I)
+            if match:
+                cookie = cookie[match.end():]
+            if not cookie or not re.fullmatch(r"[\x20-\x7e]+", cookie):
+                raise Unavailable("invalid KATTIS_COOKIE; set the raw KattisSiteCookie or Cookie header value")
+            if not match and not re.match(r"^[\w!#$%&'*+.^_\x60|~-]+=[^=]", cookie) and ";" not in cookie:
+                cookie = f"KattisSiteCookie={cookie}"
+            self.headers["Cookie"] = cookie
+        elif password := self.config.secret("password", "KATTIS_PASSWORD", optional=True):
+            login, credentials = self.web_login(handle, password)
+        else:
+            raise Unavailable("KATTIS_TOKEN cannot read Kattis history; set KATTIS_PASSWORD or KATTIS_COOKIE")
         page_index = 0
         seen = set()
         url = f"{self.base}/users/{urlpart(handle)}"
@@ -89,13 +122,13 @@ class Kattis(ExperimentalWebAdapter):
             params = {"tab": "submissions", "page": page_index}
             if self.config.accepted_only:
                 params["status"] = "AC"
-            with self.history_request(url, login=login, token=token):
+            with self.history_request(url, login=login, credentials=credentials):
                 page = self.page(url, params=params)
             table = (page.select_one("#submissions-tab table.table2.double-rows")
                      or page.select_one("table.table2.double-rows")
                      or page.select_one("#submissions-tab table"))
             if not table:
-                raise Unavailable("submission table not found; confirm the account and website layout")
+                raise Unavailable("submission table not found; check the Kattis account and session")
             rows = [row for row in table.select("tbody > tr:has(td)")
                     if row.has_attr("data-submission-id") or row.get_text(strip=True)]
             if not rows:

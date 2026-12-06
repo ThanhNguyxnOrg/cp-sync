@@ -68,9 +68,13 @@ inputs:
   yukicoder-handle:
     description: Numeric yukicoder user ID. Leave unset to use YAML settings or skip the judge.
   kattis-handle:
-    description: Open Kattis username from .kattisrc. Leave unset to use YAML settings or skip the judge.
+    description: Open Kattis username. Leave unset to use YAML settings or skip the judge.
   kattis-token:
-    description: Open Kattis token from .kattisrc.
+    description: Legacy Open Kattis token input. Unused for submission history.
+  kattis-password:
+    description: Open Kattis account password for web login. Unused if a cookie is supplied.
+  kattis-cookie:
+    description: Signed-in Open Kattis Cookie header or raw KattisSiteCookie value.
   timus-handle:
     description: Public numeric Timus author ID. Leave unset to use YAML settings or skip the judge.
   timus-judge-id:
@@ -129,6 +133,8 @@ runs:
         CP_SYNC_INPUT_YUKICODER_HANDLE: ${{ inputs.yukicoder-handle }}
         CP_SYNC_INPUT_KATTIS_HANDLE: ${{ inputs.kattis-handle }}
         CP_SYNC_INPUT_KATTIS_TOKEN: ${{ inputs.kattis-token }}
+        CP_SYNC_INPUT_KATTIS_PASSWORD: ${{ inputs.kattis-password }}
+        CP_SYNC_INPUT_KATTIS_COOKIE: ${{ inputs.kattis-cookie }}
         CP_SYNC_INPUT_TIMUS_HANDLE: ${{ inputs.timus-handle }}
         CP_SYNC_INPUT_TIMUS_JUDGE_ID: ${{ inputs.timus-judge-id }}
         CP_SYNC_INPUT_TIMUS_PASSWORD: ${{ inputs.timus-password }}

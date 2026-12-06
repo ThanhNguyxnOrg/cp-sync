@@ -21,7 +21,7 @@ ACTION_CREDENTIALS = {
     "dmoj": {"token": "token", "cookie": "cookie"},
     "vnoj": {"cookie": "cookie"},
     "cses": {"cookie": "cookie"},
-    "kattis": {"token": "token"},
+    "kattis": {"token": "token", "password": "password", "cookie": "cookie"},
     "timus": {"judge_id": "judge-id", "password": "password"},
     "spoj": {"cookie": "cookie", "password": "password"},
     "codechef": {"cookie": "cookie"},
