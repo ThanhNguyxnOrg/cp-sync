@@ -220,3 +220,11 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - handle Windows import preview failures ([7ea53ba](https://github.com/ThanhNguyxnOrg/cp-sync/commit/7ea53ba238a5641375a649d4a10159de7ecabdec))
 
+## [1.9.2] - 2026-12-06
+
+### Bug Fixes and Performance
+
+- parse Kattis same-day submission times ([8da9232](https://github.com/ThanhNguyxnOrg/cp-sync/commit/8da9232e56dada52992e22e5ce5cf3b5d22b92f9))
+- archive VNOJ statements and normalize DMOJ-family metrics ([0e747c2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/0e747c2474c98ab7969652dca954add1ddada9b3))
+- write archive text files with LF line endings ([9d7cf22](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9d7cf2274d37abaa2d1db072d5d5e924881a2d35))
+
