@@ -52,7 +52,13 @@ class SPOJ(ExperimentalWebAdapter):
             if url in seen:
                 raise Unavailable("SPOJ pagination repeated a page")
             seen.add(url)
-            page = self.page(url, headers=self.headers)
+            try:
+                page = self.page(url, headers=self.headers)
+            except HTTPError as error:
+                if error.blocked_by and (self.config.browser_profile or self.config.browser_cdp_url):
+                    self.warn_once("browser-history", "SPOJ blocked this browser request before parsing the status "
+                                   "table; signing in does not guarantee access. Archive manually if it persists.")
+                raise
             table = next((table for table in page.select("table") if "id" in self.status_headings(table)
                           and "problem" in self.status_headings(table)), None)
             table = table or page.select_one("table:has(td.kol1)") or page.select_one("table.problems")

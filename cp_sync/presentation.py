@@ -12,7 +12,7 @@ METRIC_UNITS = {
     "kattis": ("s", ""),
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
-    "dmoj": ("ms", "MB"), "vnoj": ("s", "KB"), "spoj": ("s", ""), "timus": ("ms", "KB"),
+    "dmoj": ("ms", "MB"), "vnoj": ("ms", "MB"), "spoj": ("s", ""), "timus": ("ms", "KB"),
     "codechef": ("ms", "MB"),
 }
 
@@ -41,9 +41,15 @@ def submission_summary(item):
             continue
         if item.judge == "timus" and label == "Runtime":
             value *= 1000
-        if item.judge == "dmoj":
+        if item.judge in ("dmoj", "vnoj"):
             value = value * 1000 if label == "Runtime" else value / 1024
-        amount = f"{value:g}" + (f" {unit}" if unit else "")
+            digits = 0 if label == "Runtime" and value >= 1 else 2
+            amount = f"{value:.{digits}f}"
+            if digits:
+                amount = amount.rstrip("0").rstrip(".")
+        else:
+            amount = f"{value:g}"
+        amount += f" {unit}" if unit else ""
         pct = number(percentile)
         if pct is not None and pct <= 100:
             amount += f" ({pct:.2f}%)"

@@ -609,7 +609,11 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual(result.code, "// accepted")
         self.assertEqual(result.language, "CLPP17")
         self.assertEqual(result.submitted_at, datetime(2025, 1, 2, 6, tzinfo=UTC))
-        self.assertEqual(submission_summary(result), "[DMOJ] aplusb. A Plus B - Runtime 12.5 ms, Memory 2 MB")
+        self.assertEqual(submission_summary(result), "[DMOJ] aplusb. A Plus B - Runtime 12 ms, Memory 2 MB")
+        self.assertEqual(submission_summary(replace(result, runtime=0.0329609, memory=3804)),
+                         "[DMOJ] aplusb. A Plus B - Runtime 33 ms, Memory 3.71 MB")
+        self.assertEqual(submission_summary(replace(result, judge="vnoj", runtime=0.000565, memory=22732.8)),
+                         "[VNOJ] aplusb. A Plus B - Runtime 0.56 ms, Memory 22.2 MB")
         self.assertEqual(submission_summary(replace(result, runtime=None, memory=None)), "[DMOJ] aplusb. A Plus B")
         fields = file_fields(result, adapter.config) | {"problem_folder": "aplusb-a-plus-b"}
         self.assertEqual(solution_path(fields, adapter.config), "platforms/dmoj/aplusb-a-plus-b/solution.cpp")

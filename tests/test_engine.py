@@ -17,6 +17,7 @@ from cp_sync.cli import main
 from cp_sync.config import JUDGES, Config, JudgeConfig, load
 from cp_sync.engine import run
 from cp_sync.git import Git
+from cp_sync.http import HTTPError
 from cp_sync.judges.codechef import CodeChef
 from cp_sync.judges.hackerrank import HackerRank
 from cp_sync.judges.spoj import SPOJ
@@ -76,6 +77,45 @@ class EngineTests(unittest.TestCase):
         with patch("cp_sync.engine.Path", PureWindowsPath), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.execute(config, {"vnoj": [record("vnoj", 1, 1700000000)]}, dry_run=True), 0)
         self.assertIn("Would archive platforms/vnoj/problem/solution.cpp", output.getvalue())
+
+    def test_vnoj_browser_html_history_archives_a_clean_statement(self):
+        base = "https://oj.vnoi.info"
+        settings = Config([JudgeConfig("vnoj", handle="alice", browser_cdp_url="http://127.0.0.1:9222")])
+        http = FixtureHTTP(
+            (base + "/api/v2/submissions", HTTPError("oj.vnoi.info", 404)),
+            (base + "/submissions/user/alice/", """
+                <div id="submissions-table"><div class="submission-row" id="120">
+                  <div class="state"><span class="status">AC</span><span class="language">C++17</span></div>
+                  <div class="name"><a href="/problem/post">A cộng B</a></div>
+                  <div class="sub-info"><a href="/user/alice">Alice</a>
+                    <span class="time"><span data-iso="2025-01-02T06:00:00+00:00">Jan 2</span></span></div>
+                  <div class="sub-usage"><div class="time" title="0.00970587s">0.01s</div></div>
+                </div></div>
+            """),
+            (base + "/src/120/raw", response("int main() {}")),
+            (base + "/problem/post", """
+                <div id="content-left" class="split-common-content">
+                  <div class="content-description screen">
+                    <iframe id="raw_problem"></iframe>
+                    <p>Read two integers and print their sum.</p>
+                    <p><a href="/pdf/post.pdf">Statement PDF</a></p>
+                    <object id="pdfContainer" data="/pdf/post.pdf" type="application/pdf"></object>
+                    <span class="license">License</span><hr><a class="button clarify">Request clarification</a>
+                  </div><div class="comments">Unrelated comment</div>
+                </div>
+            """),
+        )
+        with patch("cp_sync.engine.browser_http", return_value=http):
+            self.assertEqual(run(self.git, settings), 1)
+        self.assertFalse(http.responses)
+        folder = self.work / "platforms/vnoj/post-a-cong-b"
+        self.assertTrue((folder / "solution.cpp").is_file())
+        self.assertEqual(
+            (folder / "README.md").read_text(),
+            "# A cộng B\n\n[Original problem](https://oj.vnoi.info/problem/post)\n\n"
+            "Read two integers and print their sum.\n\n[Statement PDF](https://oj.vnoi.info/pdf/post.pdf)\n",
+        )
+        self.assertEqual(self.git.run("log", "-1", "--format=%s").strip(), "[VNOJ] post. A cộng B - Runtime 10 ms")
 
     def test_one_commit_per_accepted_submission_with_original_dates_and_stats(self):
         config = Config([

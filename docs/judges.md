@@ -283,7 +283,7 @@ The pull request targets `main` by default; use `-Branch` (PowerShell) or `--bra
 
 The scripts archive only judges whose previews verified new accessible submissions. If you encounter a Cloudflare challenge or HTTP 403, do not try to bypass it; archive your submissions manually through the official site. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
 
-If SPOJ or VNOJ cannot parse a history page, the importer prints the path of a redacted HTML snapshot in its local `debug` directory. The snapshot keeps structural markup but removes cookies, HTTP headers, link targets and account or submission text. Review it before sharing. To enable the same diagnostic when running cp-sync directly, set `CP_SYNC_DEBUG_DIR` to a local directory outside the archive.
+If SPOJ or VNOJ cannot parse a history page, or VNOJ cannot find a statement in a loaded problem page, the importer prints the path of a redacted HTML snapshot in its local `debug` directory. A blocked request does not reach the parser and does not produce a snapshot. The snapshot keeps structural markup but removes cookies, HTTP headers, link targets and account or submission text. Review it before sharing. To enable the same diagnostic when running cp-sync directly, set `CP_SYNC_DEBUG_DIR` to a local directory outside the archive.
 
 ## Verify a first run
 
