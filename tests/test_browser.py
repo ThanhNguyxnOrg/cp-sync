@@ -104,6 +104,30 @@ class BrowserProfileTest(unittest.TestCase):
         with patch.dict(os.environ, {"DMOJ_TOKEN": "", "DMOJ_COOKIE": "session=fixture"}):
             self.assertEqual(ADAPTERS["dmoj"](judge, http).headers, {})
 
+    def test_dmoj_history_passes_exact_query_and_single_bearer_prefix(self):
+        http, context = self.http("dmoj", [])
+        context.request = Mock()
+        context.request.fetch.return_value = FakeResponse(
+            body=b'{"data": {"page_index": 1, "objects": [], "has_more": false}}',
+        )
+        judge = JudgeConfig("dmoj", handle="Alice", browser_profile=self.profile)
+        with patch.dict(os.environ, {"DMOJ_TOKEN": "Bearer fixture-token"}):
+            self.assertEqual(list(ADAPTERS["dmoj"](judge, http).list_submissions()), [])
+        context.request.fetch.assert_called_once_with(
+            "https://dmoj.ca/api/v2/submissions?user=Alice&page=1&result=AC", method="GET",
+            headers={"Authorization": "Bearer fixture-token"}, form=None, data=None,
+            max_redirects=0, timeout=35000,
+        )
+
+    def test_dmoj_history_reports_server_token_format_error_without_echoing_body(self):
+        http, context = self.http("dmoj", [])
+        context.request = Mock()
+        context.request.fetch.return_value = FakeResponse(status=400, body=b"Invalid authorization header")
+        judge = JudgeConfig("dmoj", handle="Alice", browser_profile=self.profile)
+        with patch.dict(os.environ, {"DMOJ_TOKEN": "fixture-token"}):
+            with self.assertRaisesRegex(SyncError, "rejected the API token format"):
+                list(ADAPTERS["dmoj"](judge, http).list_submissions())
+
     def test_dmoj_accepts_profile_channel_or_local_cdp(self):
         config = Path(self.profile) / "cp-sync.yml"
         header = "judges:\n  dmoj:\n    handle: alice\n"

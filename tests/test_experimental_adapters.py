@@ -1,9 +1,11 @@
 import io
 import json
 import os
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from email.message import Message
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -504,6 +506,34 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         with patch.dict(os.environ, {"SPOJ_COOKIE": "session=fixture"}):
             self.assertEqual([(item.submission_id, item.verdict) for item in adapter.list_submissions()],
                              [("36132423", "accepted"), ("36132419", "accepted")])
+
+    def test_spoj_history_uses_headers_with_checkbox_and_absolute_problem_link(self):
+        html = table(
+            "<tr><th>ID</th><th>DATE</th><th>PROBLEM</th><th>RESULT</th><th>TIME</th><th>MEM</th>"
+            "<th>LANG</th></tr><tr><td>36132423</td><td><input type='checkbox'></td>"
+            "<td>2026-12-05<br>16:40:41</td><td><a href='https://spoj.com/problems/BACTERIAL/'>Bacterial</a></td>"
+            "<td><b>accepted</b> <a href='/edit/36132423'>edit</a></td><td>0.22</td><td>1M</td><td>CPP14</td></tr>",
+        )
+        adapter = self.adapter("spoj", [("https://www.spoj.com/status/alice/", html)])
+        with patch.dict(os.environ, {"SPOJ_COOKIE": "session=fixture"}):
+            item, = adapter.list_submissions()
+        self.assertEqual((item.submission_id, item.problem_id, item.language), ("36132423", "BACTERIAL", "CPP14"))
+
+    def test_spoj_bad_row_saves_redacted_html_and_reports_missing_fields(self):
+        html = "<script>fixture_secret</script><table class='problems'><tr><td class='kol1' >36132423</td>" \
+               "<td><a href='/elsewhere?token=fixture_secret'>Fixture private text</a></td></tr></table>"
+        adapter = self.adapter("spoj", [("https://www.spoj.com/status/alice/", html)])
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "SPOJ_COOKIE": "session=fixture_secret", "CP_SYNC_DEBUG_DIR": directory,
+        }), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(adapter.list_submissions(), [])
+            path, = Path(directory).glob("spoj-*.html")
+            snapshot = path.read_text()
+            self.assertIn(str(path), output.getvalue())
+        self.assertIn("status row 1: missing problem link", output.getvalue())
+        self.assertIn('class="kol1"', snapshot)
+        self.assertNotIn("fixture_secret", snapshot)
+        self.assertNotIn("Fixture private text", snapshot)
 
     def test_codechef_cookie_scoped_status_pages_and_plaintext(self):
         base = "https://www.codechef.com"

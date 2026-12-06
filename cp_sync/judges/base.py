@@ -1,6 +1,9 @@
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 
 from ..http import HTTP, HTTPError
 from ..model import ProblemStatement, SyncError
@@ -43,6 +46,45 @@ class Adapter:
         if kind not in self.warnings:
             self.warnings.add(kind)
             print(f"WARNING: {self.config.name}: {message}")
+
+    def save_parse_debug(self, page):
+        directory = os.environ.get("CP_SYNC_DEBUG_DIR")
+        if not directory:
+            return
+        snapshot = BeautifulSoup(str(page), "html.parser")
+        for node in snapshot.select("script, style, form, iframe, template"):
+            node.decompose()
+        headers = {"id", "date", "problem", "result", "status", "time", "mem", "lang", "language"}
+        for node in snapshot.find_all(string=True):
+            if isinstance(node, Comment) or node.parent.name != "th" or node.strip().casefold() not in headers:
+                node.extract()
+        classes = {"problems", "submission-row", "name", "sub-info", "state", "status", "language", "time",
+                   "bottom-pagination-bar", "statusres", "slang", *(f"kol{i}" for i in range(1, 8))}
+        for node in snapshot.find_all(True):
+            if node.name not in {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "div", "span",
+                                  "input", "a", "strong", "b", "br", "time"}:
+                node.unwrap()
+                continue
+            attrs = {}
+            if kept := [value for value in node.get("class", []) if value in classes]:
+                attrs["class"] = kept
+            if node.get("id") == "submissions-table":
+                attrs["id"] = "submissions-table"
+            if node.name == "a" and node.has_attr("href"):
+                attrs["href"] = "#redacted"
+            if node.name == "input" and node.get("type") == "checkbox":
+                attrs["type"] = "checkbox"
+            if node.name in ("th", "td") and node.get("colspan") in ("2", "3", "4", "5", "6", "7", "8"):
+                attrs["colspan"] = node["colspan"]
+            node.attrs = attrs
+        try:
+            Path(directory).mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", prefix=f"{self.config.name}-",
+                                    suffix=".html", dir=directory, delete=False) as output:
+                output.write(str(snapshot))
+                print(f"WARNING: {self.config.name}: redacted parse diagnostics saved to {output.name}")
+        except OSError:
+            self.warn_once("parse-debug", "could not save parse diagnostics")
 
     def read_statement(self, url, selector, *, metadata=None, fragment=False, inline_math=None, **kwargs):
         if self.statements_paused:

@@ -700,6 +700,23 @@ class AdaptersTest(unittest.TestCase):
         self.assertEqual(first.problem_name, "A Plus B")
         self.assertEqual(first.submitted_at.isoformat(), "2025-01-02T06:00:00+00:00")
         self.assertEqual(first.runtime, 0.125)
+        self.assertEqual(first.problem_id, "aplusb")
+        self.assertEqual(first.problem_url, "https://oj.vnoi.info/problem/aplusb")
+
+    def test_vnoj_history_rejects_problem_links_with_encoded_path_components(self):
+        origin = "https://oj.vnoi.info"
+        adapter = self.adapter("vnoj", [
+            (origin + "/api/v2/submissions", HTTPError("oj.vnoi.info", 404)),
+            (origin + "/submissions/user/alice/", """<div id="submissions-table">
+                <div class="submission-row" id="120">
+                <div class="state"><span class="status">AC</span><span class="language">PY3</span></div>
+                <div class="name"><a href="/problem/%2F.git">A Plus B</a></div>
+                <div class="sub-info"><a href="/user/alice">Alice</a>
+                <span class="time"><span data-iso="2025-01-02T06:00:00+00:00">Jan 2</span></span></div>
+                </div></div>"""),
+        ])
+        with self.assertRaisesRegex(SyncError, "invalid problem code"):
+            adapter.list_submissions()
 
     def test_vnoj_history_404_mentions_username_when_user_page_is_missing(self):
         origin = "https://oj.vnoi.info"

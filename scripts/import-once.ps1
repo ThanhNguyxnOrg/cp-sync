@@ -110,6 +110,7 @@ if ($LASTEXITCODE -ne 0) { throw "Install Python 3.11+ from https://www.python.o
 & git --version; Check "git --version"
 
 $Tool = Join-Path $env:LOCALAPPDATA "cp-sync"
+$env:CP_SYNC_DEBUG_DIR = Join-Path $Tool "debug"
 $Python = Join-Path $Tool "venv\Scripts\python.exe"
 $Package = if ($SpojHandle -or $VnojHandle -or $DmojBrowser) { "cp-sync[browser]" } else { "cp-sync" }
 Step "Installing $Package ($Ref) into $Tool"

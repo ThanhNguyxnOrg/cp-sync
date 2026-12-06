@@ -53,26 +53,37 @@ class SPOJ(ExperimentalWebAdapter):
                 raise Unavailable("SPOJ pagination repeated a page")
             seen.add(url)
             page = self.page(url, headers=self.headers)
-            table = page.select_one("table:has(td.kol1)") or page.select_one("table.problems")
+            table = next((table for table in page.select("table") if "id" in self.status_headings(table)
+                          and "problem" in self.status_headings(table)), None)
+            table = table or page.select_one("table:has(td.kol1)") or page.select_one("table.problems")
             if not table:
+                self.save_parse_debug(page)
                 raise Unavailable("SPOJ status table not found; check the SPOJ username and signed-in status page")
-            rows = table.select("tr:has(td.kol1)")
+            headings = self.status_headings(table)
+            rows = [row for row in table.select("tr:has(td):not(:has(th))")
+                    if not row.select_one("td[colspan]:only-child")]
             parsed = 0
-            for row in rows:
-                sid = row.select_one("td.kol1").get_text(strip=True)
-                problem = row.select_one("a[href^='/problems/']")
-                if not re.fullmatch(r"[0-9]+", sid) or not problem:
-                    continue
-                problem_url = self.local_url(url, problem["href"])
-                path_match = re.fullmatch(r"/problems/([A-Za-z0-9_]+)/?", urlsplit(problem_url or "").path)
-                if not path_match:
+            for index, row in enumerate(rows, 1):
+                cells = row.find_all("td", recursive=False)
+                if len(cells) != len(headings):
+                    cells = [cell for cell in cells if not cell.select_one("input[type=checkbox]")]
+                columns = dict(zip(headings, cells)) if len(headings) == len(cells) else {}
+                id_cell = columns.get("id") or row.select_one("td.kol1") or next(
+                    (cell for cell in cells if re.fullmatch(r"[0-9]+", cell.get_text(strip=True))), None
+                )
+                sid = id_cell.get_text(strip=True) if id_cell else ""
+                problem, problem_id = self.status_problem(columns.get("problem") or row)
+                date = columns.get("date") or row.select_one("td.kol2")
+                result = columns.get("result") or columns.get("status") or row.select_one("td.kol4, td.statusres")
+                lang = columns.get("lang") or columns.get("language") or row.select_one("td.kol7, td.slang")
+                missing = [key for key, valid in (
+                    ("numeric ID", re.fullmatch(r"[0-9]+", sid)), ("problem link", problem), ("date", date),
+                    ("result", result), ("language", lang),
+                ) if not valid]
+                if missing:
+                    self.warn_once(("status-row", url, index), f"SPOJ status row {index}: missing {', '.join(missing)}")
                     continue
                 parsed += 1
-                date = row.select_one("td.kol2")
-                result = row.select_one("td.kol4, td.statusres")
-                lang = row.select_one("td.kol7, td.slang")
-                if not (date and result and lang):
-                    raise Unavailable("SPOJ status columns changed")
                 for link in result.select("a"):
                     if link.get_text(" ", strip=True).casefold() in {"edit", "ideone it"}:
                         link.decompose()
@@ -81,8 +92,8 @@ class SPOJ(ExperimentalWebAdapter):
                     continue
                 when = self.original_time(date, ("%Y-%m-%d %H:%M:%S",))
                 if when:
-                    runtime = row.select_one("td.kol5")
-                    problem_id = path_match[1]
+                    runtime = columns.get("time") or row.select_one("td.kol5")
+                    problem_url = f"{self.base}/problems/{problem_id}/"
                     title = self.problem_title(problem_id, problem.get_text(" ", strip=True))
                     yield Submission(
                         self.config.name, sid, problem_id, title,
@@ -90,14 +101,41 @@ class SPOJ(ExperimentalWebAdapter):
                         problem_url, runtime=number(runtime.get_text(strip=True)) if runtime else None,
                         verdict=verdict,
                     )
-            if not parsed:
-                data_rows = table.select("tr:has(td):not(:has(th))")
-                headings = {heading.get_text(" ", strip=True).casefold() for heading in table.select("th")}
-                empty = not data_rows or all(row.select_one("td[colspan]:only-child") for row in data_rows)
-                if rows or not empty or not ("problem" in headings and {"result", "status"} & headings):
-                    raise Unavailable(f"SPOJ status table found but no submissions parsed ({len(data_rows)} data rows); "
-                                      "check the SPOJ username and signed-in status page")
+            invalid = not parsed and (rows or not ("problem" in headings and
+                                                   ("result" in headings or "status" in headings)))
+            if parsed < len(rows) or invalid:
+                self.save_parse_debug(page)
+            if invalid:
+                raise Unavailable(f"SPOJ status table found but no submissions parsed ({len(rows)} data rows); "
+                                  "check the SPOJ username and signed-in status page")
             url = self.next_page(page, url, path)
+
+    @staticmethod
+    def status_headings(table):
+        header = table.select_one("tr:has(> th)")
+        if header is None:
+            return []
+        headings = []
+        for cell in header.find_all(("th", "td"), recursive=False):
+            headings.append(cell.get_text(" ", strip=True).casefold())
+            span = cell.get("colspan", "1")
+            if span in ("2", "3"):
+                headings.extend([""] * (int(span) - 1))
+        return headings
+
+    @staticmethod
+    def status_problem(cell):
+        for link in cell.select("a[href]"):
+            try:
+                target = urlsplit(link["href"])
+                if target.netloc and target.netloc.lower() not in ("spoj.com", "www.spoj.com"):
+                    continue
+            except ValueError:
+                continue
+            match = re.fullmatch(r"/?problems/([A-Za-z0-9_]+)/?", target.path)
+            if match and target.scheme in ("", "http", "https"):
+                return link, match[1]
+        return None, None
 
     def public_source(self, submission):
         try:

@@ -424,7 +424,7 @@ def run(git, config, *, dry_run=False, adapters=None):
             raise SyncError("commit message cannot be empty")
         statement = None
         if judge.write_statement:
-            statement = git.path(str(Path(relative).with_name("README.md")))
+            statement = git.path(Path(relative).with_name("README.md").as_posix())
             if statement in (solution, state_path, stats):
                 raise SyncError("problem statement overlaps another archive file")
         counts[judge.name] += 1
