@@ -57,7 +57,7 @@ class SPOJ(ExperimentalWebAdapter):
             except HTTPError as error:
                 if error.blocked_by and (self.config.browser_profile or self.config.browser_cdp_url):
                     self.warn_once("browser-history", "SPOJ blocked this browser request before parsing the status "
-                                   "table; signing in does not guarantee access. Archive manually if it persists.")
+                                   "table; signing in does not guarantee access.")
                 raise
             table = next((table for table in page.select("table") if "id" in self.status_headings(table)
                           and "problem" in self.status_headings(table)), None)
@@ -89,24 +89,26 @@ class SPOJ(ExperimentalWebAdapter):
                 if missing:
                     self.warn_once(("status-row", url, index), f"SPOJ status row {index}: missing {', '.join(missing)}")
                     continue
-                parsed += 1
                 for link in result.select("a"):
                     if link.get_text(" ", strip=True).casefold() in {"edit", "ideone it"}:
                         link.decompose()
                 verdict = normalize_verdict(result.get_text(" ", strip=True))
                 if not self.config.allows_verdict(verdict):
+                    parsed += 1
                     continue
                 when = self.original_time(date, ("%Y-%m-%d %H:%M:%S",))
-                if when:
-                    runtime = columns.get("time") or row.select_one("td.kol5")
-                    problem_url = f"{self.base}/problems/{problem_id}/"
-                    title = self.problem_title(problem_id, problem.get_text(" ", strip=True))
-                    yield Submission(
-                        self.config.name, sid, problem_id, title,
-                        when, lang.get_text(" ", strip=True), f"{self.base}/files/src/{sid}/",
-                        problem_url, runtime=number(runtime.get_text(strip=True)) if runtime else None,
-                        verdict=verdict,
-                    )
+                if not when:
+                    continue
+                parsed += 1
+                runtime = columns.get("time") or row.select_one("td.kol5")
+                problem_url = f"{self.base}/problems/{problem_id}/"
+                title = self.problem_title(problem_id, problem.get_text(" ", strip=True))
+                yield Submission(
+                    self.config.name, sid, problem_id, title,
+                    when, lang.get_text(" ", strip=True), f"{self.base}/files/src/{sid}/",
+                    problem_url, runtime=number(runtime.get_text(strip=True)) if runtime else None,
+                    verdict=verdict,
+                )
             invalid = not parsed and (rows or not ("problem" in headings and
                                                    ("result" in headings or "status" in headings)))
             if parsed < len(rows) or invalid:

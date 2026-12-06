@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from cp_sync.browser import BrowserSession, browser_http, login
@@ -30,13 +31,39 @@ class FakePage:
         self.responses = responses
         self.visits = []
         self.extra = None
+        self.main_frame = object()
+        self.listeners = []
+        self.followups = []
 
     def set_extra_http_headers(self, headers):
         self.extra = headers
 
     def goto(self, url, **kwargs):
         self.visits.append(url)
-        return self.responses.pop(0)
+        return self.emit(url, self.responses.pop(0))
+
+    def on(self, event, listener):
+        assert event == "response"
+        self.listeners.append(listener)
+
+    def remove_listener(self, event, listener):
+        assert event == "response"
+        self.listeners.remove(listener)
+
+    def emit(self, url, response):
+        response.url = url
+        response.request = SimpleNamespace(method="GET", is_navigation_request=lambda: True, frame=self.main_frame)
+        for listener in self.listeners:
+            listener(response)
+        return response
+
+    def wait_for_event(self, event, *, predicate, timeout):
+        assert event == "response"
+        while self.followups:
+            response = self.emit(*self.followups.pop(0))
+            if predicate(response):
+                return response
+        raise TimeoutError
 
 
 class FakeContext:
@@ -77,6 +104,58 @@ class BrowserProfileTest(unittest.TestCase):
             http.text("https://oj.vnoi.info/api/v2/submissions")
         self.assertEqual(caught.exception.blocked_by, "Cloudflare challenge")
         self.assertEqual(context.pages[0].visits, ["https://oj.vnoi.info/api/v2/submissions"])
+
+    def test_interactive_browser_uses_a_real_followup_response_without_renavigating(self):
+        url = "https://www.spoj.com/status/alice/"
+        challenge = FakeResponse(403, {"cf-mitigated": "challenge", "content-type": "text/html"})
+        challenge.body = Mock(side_effect=AssertionError("do not read the interstitial body"))
+        http, context = self.http("spoj", [challenge])
+        http.session.headless = False
+        page = context.pages[0]
+        page.followups = [
+            ("https://www.spoj.com/login/", FakeResponse(body=b"<p>Not the requested page</p>")),
+            (url, FakeResponse(200, body=b"<table>Follow-up response</table>")),
+        ]
+        with (patch.dict(os.environ, {"CP_SYNC_INTERACTIVE": "1"}), patch("sys.stdin.isatty", return_value=True),
+              patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(TimeoutError=TimeoutError)}),
+              patch("builtins.input") as confirm):
+            self.assertEqual(http.text(url), "<table>Follow-up response</table>")
+        confirm.assert_not_called()
+        self.assertEqual(page.visits, [url])
+        self.assertEqual(page.listeners, [])
+
+    def test_interactive_browser_prompts_once_and_returns_original_plain_text_bytes(self):
+        url = "https://dmoj.ca/src/1/raw"
+        challenge = FakeResponse(403, body=b"<title>Just a moment...</title>")
+        raw = b"int main() {}\r\n"
+        for verified in (True, False):
+            with self.subTest(verified=verified):
+                http, context = self.http("dmoj", [challenge])
+                http.session.headless = False
+                page = context.pages[0]
+
+                def verify():
+                    self.assertEqual(page.visits, [url])
+                    if verified:
+                        page.emit(url, FakeResponse(200, {"content-type": "text/plain; charset=utf-8"}, raw))
+
+                with (patch.dict(os.environ, {"CP_SYNC_INTERACTIVE": "1"}),
+                      patch("sys.stdin.isatty", return_value=True), patch("sys.stderr") as stderr,
+                      patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(TimeoutError=TimeoutError)}),
+                      patch("builtins.input", side_effect=verify) as confirm):
+                    if verified:
+                        response = http.request("GET", url)
+                        self.assertEqual((response.status_code, response.headers["Content-Type"], response.content),
+                                         (200, "text/plain; charset=utf-8", raw))
+                    else:
+                        with self.assertRaises(HTTPError) as caught:
+                            http.request("GET", url)
+                        self.assertEqual((caught.exception.status, caught.exception.blocked_by),
+                                         (403, "Cloudflare challenge"))
+                confirm.assert_called_once_with()
+                self.assertIn("Complete the check in the cp-sync tab", stderr.write.call_args_list[0].args[0])
+                self.assertEqual(page.visits, [url])
+                self.assertEqual(page.listeners, [])
 
     def test_adapters_need_no_cookie_in_browser_mode(self):
         with patch.dict(os.environ, {"SPOJ_COOKIE": "", "VNOJ_COOKIE": ""}):
