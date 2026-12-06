@@ -1,7 +1,10 @@
 import json
 import re
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote, quote_plus, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bs4 import BeautifulSoup
 
@@ -146,16 +149,38 @@ class Kattis(ExperimentalWebAdapter):
             cookie = f"KattisSiteCookie={cookie}"
         return cookie
 
+    def history_page(self, url, params, timezone_cookie):
+        headers = self.headers
+        if cookie := headers.get("Cookie"):
+            parts = [part.strip() for part in cookie.split(";") if part.partition("=")[0].strip() != "timezone"]
+            headers = headers | {"Cookie": "; ".join(parts + [f"timezone={timezone_cookie}"])}
+            options = {}
+        else:
+            options = {"cookies": {"timezone": timezone_cookie}}
+        response = self.http.request("GET", url, params=params, headers=headers, **options)
+        try:
+            reference = parsedate_to_datetime(response.headers.get("Date", ""))
+            if reference.tzinfo is None:
+                reference = reference.replace(tzinfo=UTC)
+        except (ValueError, OverflowError):
+            reference = datetime.now(UTC)
+        return BeautifulSoup(response.text, "html.parser"), reference
+
     def submission_history(self, handle, *, login=None, credentials=(), cookie_auth=False):
         page_index = 0
         seen = set()
+        try:
+            zone = ZoneInfo(self.config.timezone)
+        except ZoneInfoNotFoundError:
+            raise Unavailable("timezone must be an IANA timezone name") from None
+        timezone_cookie = quote(zone.key, safe="")
         url = f"{self.base}/users/{urlpart(handle)}"
         while True:
             params = {"tab": "submissions", "page": page_index}
             if self.config.accepted_only:
                 params["status"] = "AC"
             with self.history_request(url, login=login, credentials=credentials, cookie_auth=cookie_auth):
-                page = self.page(url, params=params)
+                page, reference = self.history_page(url, params, timezone_cookie)
             table = (page.select_one("#submissions-tab table.table2.double-rows")
                      or page.select_one("table.table2.double-rows")
                      or page.select_one("#submissions-tab table"))
@@ -166,6 +191,12 @@ class Kattis(ExperimentalWebAdapter):
                 raise Unavailable("Kattis history returned a logged-out page; check KATTIS_PASSWORD")
             if not table:
                 raise Unavailable("submission table not found; check the Kattis account and session")
+            if option := page.select_one("#profile_timezone_identifier option[selected][value]"):
+                try:
+                    zone = ZoneInfo(option["value"])
+                except (ValueError, ZoneInfoNotFoundError):
+                    raise Unavailable("unrecognized Kattis profile time zone") from None
+            reference = reference.astimezone(zone)
             rows = [row for row in table.select("tbody > tr:has(td)")
                     if row.has_attr("data-submission-id") or row.get_text(strip=True)]
             if not rows:
@@ -196,7 +227,8 @@ class Kattis(ExperimentalWebAdapter):
                            else normalize_verdict(status))
                 if not self.config.allows_verdict(verdict):
                     continue
-                when = self.original_time(cells[1], ("%Y-%m-%d %H:%M", "%b %d, %Y %H:%M:%S"))
+                when = self.original_time(cells[1], ("%Y-%m-%d %H:%M", "%b %d, %Y %H:%M:%S"),
+                                          display_zone=zone, reference=reference)
                 if when:
                     yield Submission(
                         self.config.name, sid, problem_id, title,

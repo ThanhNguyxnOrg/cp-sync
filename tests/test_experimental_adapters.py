@@ -4,11 +4,14 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
+from bs4 import BeautifulSoup
 from requests import Response
 from test_adapters import FixtureHTTP
 
@@ -37,6 +40,7 @@ def table(row="", attrs=""):
 
 
 KATTIS_LOGIN_FORM = '<form method="post"><input type="hidden" name="csrf_token" value="fixture-csrf"></form>'
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 class WebFixtureHTTP(FixtureHTTP):
@@ -60,8 +64,9 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         headers = {"User-Agent": WEB_USER_AGENT, "Cookie": "KattisSiteCookie=fixture-cookie=="}
 
         def page(index, body=""):
-            return (request(profile, headers=headers, params={"tab": "submissions", "page": index, "status": "AC"}),
-                    '<div id="submissions-tab">' + table(body) + "</div>")
+            return (request(profile, headers=headers | {"Cookie": headers["Cookie"] + "; timezone=UTC"},
+                            params={"tab": "submissions", "page": index, "status": "AC"}),
+                    response('<div id="submissions-tab">' + table(body) + "</div>"))
 
         def row(sid, result):
             return f"""<tr data-submission-id="{sid}"><td></td>
@@ -95,20 +100,57 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         for value in (cookie, "Cookie: " + cookie):
             with self.subTest(value=value):
                 adapter = self.adapter("kattis", [
-                    (request(base + "/users/Alice", headers={"User-Agent": WEB_USER_AGENT, "Cookie": cookie}),
-                     table(attrs='class="table2 double-rows"')),
+                    (request(base + "/users/Alice",
+                             headers={"User-Agent": WEB_USER_AGENT, "Cookie": cookie + "; timezone=UTC"}),
+                     response(table(attrs='class="table2 double-rows"'))),
                 ], handle=" Alice\n")
                 with patch.dict(os.environ, {"KATTIS_COOKIE": value}), redirect_stdout(io.StringIO()) as output:
                     self.assertEqual(adapter.list_submissions(), [])
                 self.assertEqual(output.getvalue(), "")
                 self.assertFalse(adapter.http.responses)
 
+    def test_kattis_history_times_use_profile_zone_and_response_date(self):
+        profile = "https://open.kattis.com/users/alice"
+        html = (FIXTURES / "kattis-history-times.html").read_text(encoding="utf-8")
+        for date in ("Sun, 06 Dec 2026 04:49:00 GMT", "Sun, 06 Dec 2026 23:00:02 GMT"):
+            with self.subTest(date=date):
+                history = response(html, "text/html")
+                history.headers["Date"] = date
+                adapter = self.adapter("kattis", [
+                    (request(profile, method="GET", headers={
+                        "User-Agent": WEB_USER_AGENT, "Cookie": "KattisSiteCookie=fixture-cookie; timezone=UTC",
+                    }), history),
+                    (profile, response(table(attrs='class="table2 double-rows"'))),
+                ])
+                with patch.dict(os.environ, {
+                    "KATTIS_COOKIE": "KattisSiteCookie=fixture-cookie; timezone=Asia%2FBangkok",
+                }), redirect_stdout(io.StringIO()) as output:
+                    records = adapter.list_submissions()
+                self.assertEqual([(item.submission_id, item.submitted_at.isoformat()) for item in records], [
+                    ("20980268", "2026-12-06T04:22:45+00:00"),
+                    ("20978941", "2026-12-05T16:07:51+00:00"),
+                ])
+                self.assertEqual(output.getvalue(), "")
+                self.assertFalse(adapter.http.responses)
+
+    def test_kattis_detail_pages_show_the_same_timestamp_formats(self):
+        adapter = self.adapter("kattis", [])
+        zone = ZoneInfo("Europe/Stockholm")
+        reference = datetime(2026, 12, 6, 4, 49, tzinfo=UTC).astimezone(zone)
+        for submission_id, expected in (
+            ("20980268", "2026-12-06T04:22:45+00:00"),
+            ("20978941", "2026-12-05T16:07:51+00:00"),
+        ):
+            html = (FIXTURES / f"kattis-submission-{submission_id}-time.html").read_text(encoding="utf-8")
+            cell = BeautifulSoup(html, "html.parser").select_one("td[data-type=time]")
+            self.assertEqual(adapter.original_time(cell, display_zone=zone, reference=reference).isoformat(), expected)
+
     def test_kattis_rejected_cookie_restarts_history_with_password(self):
         base = "https://open.kattis.com"
         profile = base + "/users/alice"
         login = base + "/login/email"
         web_headers = {"User-Agent": WEB_USER_AGENT}
-        cookie_headers = web_headers | {"Cookie": "KattisSiteCookie=fixture-expired"}
+        cookie_headers = web_headers | {"Cookie": "KattisSiteCookie=fixture-expired; timezone=UTC"}
         row = """<tr data-submission-id="32"><td></td>
         <td><time datetime="2025-05-04T20:00:00+02:00"></time></td><td></td>
         <td><a href="/problems/hello">Hello</a></td><td>Accepted</td><td>0.01 s</td><td>C++</td></tr>"""
@@ -116,7 +158,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
 
         def page(headers, index, body):
             return (request(profile, headers=headers, params={"tab": "submissions", "page": index, "status": "AC"}),
-                    body)
+                    response(body) if isinstance(body, str) else body)
 
         for name, cookie_pages in (
             ("public profile", [page(cookie_headers, 0, "<h1>Alice</h1>")]),
@@ -241,6 +283,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         for prepared in (form_request, post, get):
             self.assertEqual(prepared.headers["User-Agent"], WEB_USER_AGENT)
         self.assertIn("session=fixture-cookie", get.headers["Cookie"].split("; "))
+        self.assertIn("timezone=UTC", get.headers["Cookie"].split("; "))
         self.assertIn("history request to /users/alice failed (HTTP 403)", output.getvalue())
         self.assertNotIn("tab=submissions", output.getvalue())
         self.assertNotIn("fixture-", output.getvalue())
@@ -253,7 +296,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             "title": "Forbidden [redacted] [redacted] [redacted] [redacted] /users/alice",
         })
 
-    def test_kattis_history_challenge_without_cookies_truncates_title(self):
+    def test_kattis_history_challenge_with_only_timezone_cookie_truncates_title(self):
         base = "https://open.kattis.com"
         http = HTTP(interval=0)
         self.addCleanup(http.session.close)
@@ -265,6 +308,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             result.status_code = 200 if request.url == base + "/login/email" else 403
             result._content = KATTIS_LOGIN_FORM.encode() if request.method == "GET" else b""
             if result.status_code == 403:
+                self.assertEqual(request.headers["Cookie"], "timezone=UTC")
                 result.headers["CF-Mitigated"] = "challenge"
                 result._content = b"<title>" + b"A" * 90 + b"</title>"
             return result
@@ -277,7 +321,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertIn("failed (HTTP 403, Cloudflare challenge)", output.getvalue())
         diagnostic, _ = json.JSONDecoder().raw_decode(output.getvalue().split("; ", 1)[1])
         self.assertEqual(diagnostic, {
-            "login_cookie_names": [], "history_cookie_sent": False,
+            "login_cookie_names": [], "history_cookie_sent": True,
             "cf-mitigated": "challenge", "title": "A" * 80,
         })
 
@@ -303,9 +347,9 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         adapter = self.adapter("kattis", [
             (base + "/login/email", KATTIS_LOGIN_FORM),
             (request(base + "/login/email", method="POST"), response("")),
-            (base + "/users/alice", '<div id="submissions-tab">' + table(attrs='class="unrelated"')
-             + table(row, 'class="table2 double-rows"') + "</div>"),
-            (base + "/users/alice", table('<tr><td colspan="9"></td></tr>', 'class="table2 double-rows"')),
+            (base + "/users/alice", response('<div id="submissions-tab">' + table(attrs='class="unrelated"')
+             + table(row, 'class="table2 double-rows"') + "</div>")),
+            (base + "/users/alice", response(table('<tr><td colspan="9"></td></tr>', 'class="table2 double-rows"'))),
             (problem, statement),
         ])
         item, = adapter.list_submissions()
