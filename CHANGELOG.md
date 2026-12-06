@@ -247,3 +247,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - Read verified SPOJ status from the visible CDP tab ([874023e](https://github.com/ThanhNguyxnOrg/cp-sync/commit/874023ee07c32d394830ae3e4f673eb94e63e429))
 
+## [1.9.6] - 2026-12-06
+
+### Other changes
+
+- Read SPOJ source downloads in browser mode ([1d6a45b](https://github.com/ThanhNguyxnOrg/cp-sync/commit/1d6a45b8d2a1e65bf3fda1e014f6b1ab29c68f08))
+
