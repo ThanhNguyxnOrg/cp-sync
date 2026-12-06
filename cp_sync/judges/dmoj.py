@@ -151,7 +151,7 @@ class DMOJFamily(Adapter):
             return None
         try:
             response = self.http.request(
-                "GET", f"{self.base}/src/{urlpart(submission.submission_id)}/raw", headers=self.headers
+                "GET", f"{self.base}/src/{urlpart(submission.submission_id)}/raw", headers=self.source_headers()
             )
         except HTTPError as error:
             if error.blocked_by or error.status == 429:
@@ -165,6 +165,12 @@ class DMOJFamily(Adapter):
                 return None
             raise
         return response.text if response.headers.get("Content-Type", "").startswith("text/plain") else None
+
+    def source_headers(self):
+        # A signed-in browser session loads source pages like a user's own tab; the token is for the API.
+        if self.config.browser_profile or self.config.browser_cdp_url:
+            return {}
+        return self.headers
 
     def statement(self, submission):
         return self.read_statement(
@@ -223,7 +229,7 @@ class DMOJ(DMOJFamily):
     def source(self, submission):
         try:
             response = self.http.request(
-                "GET", f"{self.base}/src/{urlpart(submission.submission_id)}/raw", headers=self.headers
+                "GET", f"{self.base}/src/{urlpart(submission.submission_id)}/raw", headers=self.source_headers()
             )
         except HTTPError as error:
             if error.blocked_by:

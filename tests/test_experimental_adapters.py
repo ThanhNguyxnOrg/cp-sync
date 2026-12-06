@@ -533,6 +533,20 @@ class ExperimentalAdaptersTest(unittest.TestCase):
                 else:
                     self.assertEqual(output.getvalue(), "")
 
+    def test_spoj_reports_timezone_load_failure(self):
+        url = "https://www.spoj.com/status/alice/"
+        html = table(
+            "<tr><th>ID</th><th>Date</th><th>Problem</th><th>Result</th><th>Lang</th></tr>"
+            "<tr><td>10</td><td>2026-12-05 16:40:41</td><td><a href='/problems/TEST/'>Test</a></td>"
+            "<td>accepted</td><td>CPP14</td></tr>",
+        )
+        config = JudgeConfig("spoj", handle="alice", timezone="Invalid/Timezone")
+        adapter = ADAPTERS["spoj"](config, WebFixtureHTTP((url, html)))
+        with patch.dict(os.environ, {"SPOJ_COOKIE": "session=fixture"}), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(adapter.list_submissions(), [])
+        self.assertIn("could not load timezone 'Invalid/Timezone'", output.getvalue())
+        self.assertIn("tzdata is installed", output.getvalue())
+
     def test_spoj_accepted_status_cells_can_contain_action_links(self):
         def row(sid, problem, title, language):
             return f"""<tr class="kol"><td class="kol1">{sid}</td>
