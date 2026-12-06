@@ -111,6 +111,7 @@ Step "Installing $Package ($Ref) into $Tool"
 if (-not (Test-Path $Python)) { & py -3 -m venv (Join-Path $Tool "venv"); Check "venv creation" }
 & $Python -m pip install --quiet --upgrade pip; Check "pip upgrade"
 & $Python -m pip install --quiet --upgrade "$Package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync install"
+& $Python -m pip install --quiet --force-reinstall --no-deps "cp-sync @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$Ref"; Check "cp-sync reinstall"
 $Channel = ""
 $BrowserArgs = @()
 if ($CdpUrl -and $Browser) { throw "Pass either -Browser or -CdpUrl, not both." }
