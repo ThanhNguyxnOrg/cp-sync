@@ -72,7 +72,7 @@ inputs:
   kattis-token:
     description: Legacy Open Kattis token input. Unused for submission history.
   kattis-password:
-    description: Open Kattis account password for web login. Unused if a cookie is supplied.
+    description: Open Kattis account password for web login when no cookie is supplied or the cookie is rejected.
   kattis-cookie:
     description: Signed-in Open Kattis Cookie header or raw KattisSiteCookie value.
   timus-handle:

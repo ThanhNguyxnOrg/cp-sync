@@ -14,6 +14,12 @@ INLINE_MATH = re.compile(r"\\\((.+?)\\\)", re.S)
 DIAGNOSTIC_HEADERS = ("server", "cf-ray", "cf-mitigated", "cf-cache-status", "content-type")
 WEB_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 LOGIN_FORM = "form[method=post i]:has(input[type=hidden i][name=csrf_token])"
+SIGNED_OUT = (f"{LOGIN_FORM}:has(input[name=password]), "
+              ":is(header, nav) a:is([href='/login'], [href='/login/email'])")
+
+
+class CookieRejected(Unavailable):
+    pass
 
 
 def history_403_diagnostic(login, response, credentials):
@@ -57,7 +63,7 @@ class Kattis(ExperimentalWebAdapter):
         return super().page(url, headers=self.headers, **kwargs)
 
     @contextmanager
-    def history_request(self, url, *, credentials=None, login=None):
+    def history_request(self, url, *, credentials=None, login=None, cookie_auth=False):
         try:
             yield
         except HTTPError as error:
@@ -69,7 +75,18 @@ class Kattis(ExperimentalWebAdapter):
             message = f"history request to {urlsplit(url).path} failed ({detail})"
             if error.status == 403 and credentials is not None and error.response is not None:
                 message += f"; {history_403_diagnostic(login, error.response, credentials)}"
+            if cookie_auth and (
+                error.status in (401, 403) or self.redirects_to_login(url, error)
+            ):
+                raise CookieRejected(message) from None
             raise Unavailable(message) from None
+
+    def redirects_to_login(self, url, error):
+        if error.status not in (301, 302, 303, 307, 308) or error.response is None:
+            return False
+        target = self.local_url(url, error.response.headers.get("Location", ""))
+        path = urlsplit(target or "").path
+        return path == "/login" or path.startswith("/login/")
 
     def web_login(self, handle, password):
         url = self.base + "/login/email"
@@ -100,21 +117,36 @@ class Kattis(ExperimentalWebAdapter):
         handle = self.handle.strip()
         self.headers.pop("Cookie", None)
         cookie = (self.config.secret("cookie", "KATTIS_COOKIE", optional=True) or "").strip()
-        login = None
-        credentials = ()
+        password = self.config.secret("password", "KATTIS_PASSWORD", optional=True)
         if cookie:
-            match = re.match(r"Cookie:\s*", cookie, re.I)
-            if match:
-                cookie = cookie[match.end():]
-            if not cookie or not re.fullmatch(r"[\x20-\x7e]+", cookie):
-                raise Unavailable("invalid KATTIS_COOKIE; set the raw KattisSiteCookie or Cookie header value")
-            if not match and not re.match(r"^[\w!#$%&'*+.^_\x60|~-]+=[^=]", cookie) and ";" not in cookie:
-                cookie = f"KattisSiteCookie={cookie}"
-            self.headers["Cookie"] = cookie
-        elif password := self.config.secret("password", "KATTIS_PASSWORD", optional=True):
-            login, credentials = self.web_login(handle, password)
-        else:
+            try:
+                self.headers["Cookie"] = self.cookie_header(cookie)
+                records = list(self.submission_history(handle, cookie_auth=True))
+            except CookieRejected:
+                if not password:
+                    raise
+                self.headers.pop("Cookie", None)
+                self.warn_once("cookie-fallback", "KATTIS_COOKIE rejected; falling back to KATTIS_PASSWORD")
+            else:
+                yield from records
+                return
+        if not password:
             raise Unavailable("KATTIS_TOKEN cannot read Kattis history; set KATTIS_PASSWORD or KATTIS_COOKIE")
+        login, credentials = self.web_login(handle, password)
+        yield from self.submission_history(handle, login=login, credentials=credentials)
+
+    @staticmethod
+    def cookie_header(cookie):
+        match = re.match(r"Cookie:\s*", cookie, re.I)
+        if match:
+            cookie = cookie[match.end():]
+        if not cookie or not re.fullmatch(r"[\x20-\x7e]+", cookie):
+            raise CookieRejected("invalid KATTIS_COOKIE; set the raw KattisSiteCookie or Cookie header value")
+        if not match and not re.match(r"^[\w!#$%&'*+.^_\x60|~-]+=[^=]", cookie) and ";" not in cookie:
+            cookie = f"KattisSiteCookie={cookie}"
+        return cookie
+
+    def submission_history(self, handle, *, login=None, credentials=(), cookie_auth=False):
         page_index = 0
         seen = set()
         url = f"{self.base}/users/{urlpart(handle)}"
@@ -122,11 +154,16 @@ class Kattis(ExperimentalWebAdapter):
             params = {"tab": "submissions", "page": page_index}
             if self.config.accepted_only:
                 params["status"] = "AC"
-            with self.history_request(url, login=login, credentials=credentials):
+            with self.history_request(url, login=login, credentials=credentials, cookie_auth=cookie_auth):
                 page = self.page(url, params=params)
             table = (page.select_one("#submissions-tab table.table2.double-rows")
                      or page.select_one("table.table2.double-rows")
                      or page.select_one("#submissions-tab table"))
+            signed_out = page.select_one(SIGNED_OUT)
+            if cookie_auth and (table is None or signed_out):
+                raise CookieRejected("Kattis history is not visible with KATTIS_COOKIE; check the account and session")
+            if signed_out:
+                raise Unavailable("Kattis history returned a logged-out page; check KATTIS_PASSWORD")
             if not table:
                 raise Unavailable("submission table not found; check the Kattis account and session")
             rows = [row for row in table.select("tbody > tr:has(td)")
