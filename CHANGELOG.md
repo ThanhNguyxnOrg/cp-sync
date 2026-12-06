@@ -241,3 +241,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - Wait for visible browser navigation during local imports ([cbf3544](https://github.com/ThanhNguyxnOrg/cp-sync/commit/cbf354469b198e39f46cb29c2d6ddf1b86581a0b))
 
+## [1.9.5] - 2026-12-06
+
+### Other changes
+
+- Read verified SPOJ status from the visible CDP tab ([874023e](https://github.com/ThanhNguyxnOrg/cp-sync/commit/874023ee07c32d394830ae3e4f673eb94e63e429))
+
