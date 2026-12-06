@@ -281,9 +281,15 @@ For DMOJ, use the username from your profile URL and generate an API token for t
 
 The pull request targets `main` by default; use `-Branch` (PowerShell) or `--branch` (Bash) to choose another target. If GitHub CLI (`gh`) cannot open the pull request, the script prints a comparison URL instead. Pass `-NoPush` or `--no-push` to keep the import branch local and get instructions for publishing it later. Neither script merges pull requests; review the changes and checks before merging.
 
-The scripts archive only judges whose previews verified new accessible submissions. If you encounter a Cloudflare challenge or HTTP 403, do not try to bypass it; archive your submissions manually through the official site. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
+The scripts archive only judges whose previews verified new accessible submissions. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
 
 If SPOJ or VNOJ cannot parse a history page, or VNOJ cannot find a statement in a loaded problem page, the importer prints the path of a redacted HTML snapshot in its local `debug` directory. A blocked request does not reach the parser and does not produce a snapshot. The snapshot keeps structural markup but removes cookies, HTTP headers, link targets and account or submission text. Review it before sharing. To enable the same diagnostic when running cp-sync directly, set `CP_SYNC_DEBUG_DIR` to a local directory outside the archive.
+
+### Manual archiving for blocked judges
+
+SPOJ history and DMOJ source pages can return a Cloudflare challenge or HTTP 403 even with the local importer and a signed-in browser. DMOJ may still list submissions through its API while blocking source downloads. Stop automated import for the affected judge; do not try to bypass the challenge.
+
+If the judge lets you view your own submission on its official site, copy the source to `platforms/<judge>/<problem-folder>/solution.<ext>`. Add a `README.md` beside it with the problem title and official link, plus the statement if you can include it. Submit the files in a pull request to the archive instead of pushing directly to its default branch.
 
 ## Verify a first run
 
