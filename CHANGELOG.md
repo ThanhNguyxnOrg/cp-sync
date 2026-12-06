@@ -198,3 +198,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - reinstall cp-sync on every import run so stale installs are replaced ([9f521c6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9f521c64e7fde28be6b249bdaa2c093e74343744))
 
+## [1.8.1] - 2026-12-06
+
+### Bug Fixes and Performance
+
+- fall back to Kattis password when cookie expires ([aa64ed2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/aa64ed2edb323bd545dbef07cb66efb0963b602b))
+
