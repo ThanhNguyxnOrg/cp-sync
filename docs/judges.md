@@ -204,7 +204,7 @@ GitHub-hosted runners can receive a Cloudflare challenge (HTTP 403) for SPOJ or 
 
 ## Optional browser profile for SPOJ, VNOJ and DMOJ (local or self-hosted)
 
-Off by default. Instead of a copied Cookie header, cp-sync can load SPOJ, VNOJ or DMOJ pages through your own signed-in browser profile with [Playwright](https://playwright.dev/python/). Use it only on your own machine or self-hosted runner; it refuses to run on GitHub-hosted runners. It adds no stealth or fingerprint changes and does not solve or wait out challenges. Check the judge's rules before automating your account.
+Off by default. Instead of a copied Cookie header, cp-sync can load SPOJ, VNOJ or DMOJ pages through your own signed-in browser profile with [Playwright](https://playwright.dev/python/). Use it only on your own machine or self-hosted runner; it refuses to run on GitHub-hosted runners. It does not solve challenges or change browser fingerprints. Check the judge's rules before automating your account.
 
 1. Install the extra and a browser: `pip install "cp-sync[browser] @ git+https://github.com/ThanhNguyxnOrg/cp-sync@v1"` then `python -m playwright install chromium`.
 2. Create a dedicated profile and sign in by hand (a window opens; press Enter in the terminal after signing in): `python -m cp_sync.browser ~/.cp-sync/spoj-profile https://www.spoj.com/login/`. Use a separate directory per judge, not your everyday browser profile, which is locked while that browser is open.
@@ -281,7 +281,9 @@ For DMOJ, use the username from your profile URL and generate an API token for t
 
 The pull request targets `main` by default; use `-Branch` (PowerShell) or `--branch` (Bash) to choose another target. If GitHub CLI (`gh`) cannot open the pull request, the script prints a comparison URL instead. Pass `-NoPush` or `--no-push` to keep the import branch local and get instructions for publishing it later. Neither script merges pull requests; review the changes and checks before merging.
 
-The scripts archive only judges whose previews verified new accessible submissions. If you encounter a Cloudflare challenge or HTTP 403, do not try to bypass it; archive your submissions manually through the official site. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
+If Cloudflare challenges a page (for example, SPOJ history or a DMOJ source download), an interactive import with a visible browser waits up to 30 seconds for the tab to reach the requested page. If prompted, complete the check yourself in the cp-sync tab, then press Enter in the terminal. cp-sync does not click, solve, or reload the challenge. A headless or unattended run still defers the blocked work without waiting for input.
+
+The scripts archive only judges whose previews verified new accessible submissions. If verification does not succeed or the site still denies access, the importer skips that judge's blocked work. If you can still view your own submissions on the official site, you can add them manually. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
 
 If SPOJ or VNOJ cannot parse a history page, or VNOJ cannot find a statement in a loaded problem page, the importer prints the path of a redacted HTML snapshot in its local `debug` directory. A blocked request does not reach the parser and does not produce a snapshot. The snapshot keeps structural markup but removes cookies, HTTP headers, link targets and account or submission text. Review it before sharing. To enable the same diagnostic when running cp-sync directly, set `CP_SYNC_DEBUG_DIR` to a local directory outside the archive.
 

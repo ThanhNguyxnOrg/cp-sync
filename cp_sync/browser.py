@@ -1,19 +1,22 @@
 import argparse
 import atexit
 import os
+import re
 import sys
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import requests
 from requests.structures import CaseInsensitiveDict
 
 from .config import BROWSER_CHANNELS
-from .http import HTTP
+from .http import HTTP, HTTPError, access_block
 from .model import SyncError
 
 BROWSER_JUDGES = ("spoj", "vnoj", "dmoj")
+CHALLENGE_TITLE = re.compile(rb"<title[^>]*>\s*just a moment(?:\.{3}|\xe2\x80\xa6)?\s*</title>", re.I)
 
 
 class BrowserResponse:
@@ -26,6 +29,18 @@ class BrowserResponse:
     def json(self):
         import json
         return json.loads(self.text)
+
+    def cloudflare_challenge(self):
+        return (access_block(self) == "Cloudflare challenge"
+                or ("text/html" in self.headers.get("Content-Type", "").lower()
+                    and bool(CHALLENGE_TITLE.search(self.content[:32768]))))
+
+
+def navigation_response(response):
+    headers = CaseInsensitiveDict(response.all_headers())
+    if headers.get("CF-Mitigated", "").lower() == "challenge":
+        return BrowserResponse(response.status, headers, b"")
+    return BrowserResponse(response.status, headers, response.body())
 
 
 def with_params(url, params):
@@ -92,19 +107,78 @@ class BrowserSession:
         try:
             if method == "GET" and not authorized:
                 self.page.set_extra_http_headers(extra)
-                response = self.page.goto(url, wait_until="load", timeout=timeout * 1000)
-                if response is None:
-                    raise requests.ConnectionError("browser returned no response")
-                return BrowserResponse(response.status, response.all_headers(), response.body())
+                return self.navigate(url, timeout)
             response = context.request.fetch(
                 url, method=method, headers=extra, form=data, data=json,
                 max_redirects=0 if authorized or not allow_redirects else 20, timeout=timeout * 1000,
             )
             return BrowserResponse(response.status, response.headers, response.body())
-        except requests.RequestException:
+        except (requests.RequestException, HTTPError):
             raise
         except Exception as error:
             raise requests.ConnectionError(str(error)) from None
+
+    def navigate(self, url, timeout):
+        interactive = ((self.cdp_url or not self.headless)
+                       and os.environ.get("CP_SYNC_INTERACTIVE") == "1" and sys.stdin.isatty())
+        candidates = []
+
+        def verified_navigation(response):
+            request = response.request
+            return (response.url == url and 200 <= response.status < 300 and request.method == "GET"
+                    and request.is_navigation_request() and request.frame == self.page.main_frame
+                    and response.headers.get("cf-mitigated", "").lower() != "challenge")
+
+        def record(response):
+            if verified_navigation(response):
+                candidates.append(response)
+
+        if interactive:
+            self.page.on("response", record)
+        try:
+            first = self.page.goto(url, wait_until="load", timeout=timeout * 1000)
+            if first is None:
+                raise requests.ConnectionError("browser returned no response")
+            blocked = navigation_response(first)
+            if not blocked.cloudflare_challenge():
+                return blocked
+            if interactive:
+                final = self.wait_for_verified_response(verified_navigation, candidates, first, 30000)
+                if final is not None:
+                    return final
+                print("Complete the check in the cp-sync tab in your browser, then press Enter "
+                      "(Ctrl+C to cancel).", file=sys.stderr, flush=True)
+                try:
+                    input()
+                except EOFError:
+                    pass
+                else:
+                    final = self.wait_for_verified_response(verified_navigation, candidates, first, 5000)
+                    if final is not None:
+                        return final
+            raise HTTPError(urlsplit(url).hostname, blocked.status_code, "Cloudflare challenge", response=blocked)
+        finally:
+            if interactive:
+                self.page.remove_listener("response", record)
+
+    def wait_for_verified_response(self, predicate, candidates, first, timeout):
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+        deadline = monotonic() + timeout / 1000
+        while True:
+            while candidates:
+                response = candidates.pop(0)
+                if response is not first:
+                    result = navigation_response(response)
+                    if not result.cloudflare_challenge():
+                        return result
+            remaining = (deadline - monotonic()) * 1000
+            if remaining <= 0:
+                return None
+            try:
+                self.page.wait_for_event("response", predicate=predicate, timeout=remaining)
+            except PlaywrightTimeout:
+                return None
 
 
 def launch_profile(profile, headless, *, channel=""):

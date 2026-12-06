@@ -576,6 +576,23 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         with patch.dict(os.environ, {"SPOJ_COOKIE": "session=fixture"}):
             item, = adapter.list_submissions()
         self.assertEqual((item.submission_id, item.problem_id, item.language), ("36132423", "BACTERIAL", "CPP14"))
+        self.assertEqual(item.submitted_at.isoformat(), "2026-12-05T16:40:41+00:00")
+
+    def test_spoj_unrecognized_timestamp_saves_redacted_status_table(self):
+        html = table(
+            "<tr><th>ID</th><th>DATE</th><th>PROBLEM</th><th>RESULT</th><th>LANG</th></tr>"
+            "<tr><td>10</td><td>Invalid timestamp</td><td><a href='/problems/TEST/'>Test</a></td>"
+            "<td>accepted</td><td>CPP14</td></tr>",
+        )
+        adapter = self.adapter("spoj", [("https://www.spoj.com/status/alice/", html)])
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "SPOJ_COOKIE": "session=fixture", "CP_SYNC_DEBUG_DIR": directory,
+        }), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(adapter.list_submissions(), [])
+            snapshot, = Path(directory).glob("spoj-*.html")
+            self.assertIn(str(snapshot), output.getvalue())
+            self.assertNotIn("Invalid timestamp", snapshot.read_text())
+        self.assertIn("no recognizable original timestamp", output.getvalue())
 
     def test_spoj_bad_row_saves_redacted_html_and_reports_missing_fields(self):
         html = "<script>fixture_secret</script><table class='problems'><tr><td class='kol1' >36132423</td>" \
