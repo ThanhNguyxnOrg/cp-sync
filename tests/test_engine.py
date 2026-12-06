@@ -141,6 +141,40 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.execute(config, feeds), 0)
         self.assertEqual(self.git.run("status", "--porcelain"), "")
 
+    def test_archived_text_and_git_blobs_use_lf(self):
+        settings = Config([JudgeConfig("dmoj", handle="alice")], stats_readme="README.md")
+        stats = self.work / settings.stats_readme
+        stats.write_bytes(b"# Archive\r\n\rFirst paragraph\r\n")
+        self.git.run("add", "--", settings.stats_readme)
+        self.git.run("commit", "-m", "Add existing stats README")
+        item = record("dmoj", 1, 1700000000, code="// café\r\n\rint main() {\n}\r\n")
+        with patch.object(FixtureAdapter, "statement", return_value=ProblemStatement("One\r\n\rTwo\nThree")):
+            self.assertEqual(self.execute(settings, {"dmoj": [item]}), 1)
+
+        solution = "platforms/dmoj/problem/solution.cpp"
+        statement = "platforms/dmoj/problem/README.md"
+        self.assertEqual((self.work / solution).read_bytes(), "// café\n\nint main() {\n}\n".encode("utf-8"))
+        self.assertEqual((self.work / statement).read_bytes(),
+                         b"# Problem\n\n[Original problem](https://fixture.test/problem)\n\nOne\n\nTwo\nThree\n")
+        self.assertTrue(stats.read_bytes().startswith(b"# Archive\n\nFirst paragraph\n"))
+        for relative in (solution, statement, settings.state_file, settings.stats_readme):
+            with self.subTest(relative=relative):
+                contents = (self.work / relative).read_bytes()
+                self.assertNotIn(b"\r", contents)
+                self.assertEqual(self.git.run("rev-parse", f"HEAD:{relative}"),
+                                 self.git.run("hash-object", "--no-filters", relative))
+
+    def test_matching_existing_solution_ignores_line_endings(self):
+        settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted")])
+        solution = self.work / "platforms/aizu/problem/solution-1.cpp"
+        solution.parent.mkdir(parents=True)
+        solution.write_bytes(b"// first\n// second\n")
+        self.git.run("add", "--", solution.relative_to(self.work).as_posix())
+        self.git.run("commit", "-m", "Add solution without a checkpoint")
+        item = record("aizu", 1, 1700000000, code="// first\r\n// second\r")
+        self.assertEqual(self.execute(settings, {"aizu": [item]}), 0)
+        self.assertEqual(self.git.run("status", "--porcelain"), "")
+
     def test_commit_subject_metrics_and_workflow_actor_identity(self):
         config_path = self.work / "cp-sync.yml"
         config_path.write_text(

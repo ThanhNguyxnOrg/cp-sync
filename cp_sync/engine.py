@@ -8,6 +8,7 @@ from string import Formatter
 from time import monotonic
 
 from .browser import browser_http
+from .files import normalize_newlines, write_text
 from .images import StatementImages
 from .judges import ADAPTERS
 from .model import JudgeSyncError, SyncError, language, number, slug, timestamp
@@ -109,7 +110,8 @@ def verified_text_answer(path, item, adapter):
         if not item.code:
             item = (adapter.details(item) if hasattr(adapter, "details")
                     else replace(item, code=adapter.source(item)))
-        return bool(item.code and item.code.strip() and path.read_bytes() == solution_text(item, False).encode())
+        return bool(item.code and item.code.strip()
+                    and path.read_text(encoding="utf-8") == normalize_newlines(solution_text(item, False)))
     except JUDGE_ERRORS + (OSError,):
         return False
 
@@ -209,7 +211,8 @@ def write_stats(path, state):
 
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    with path.open("wb") as output:
+        write_text(output, text)
 
 
 def previous_ids(tracked, judge):
@@ -396,7 +399,8 @@ def run(git, config, *, dry_run=False, adapters=None):
             continue
         if solution.exists() and solution != old and not allow_legacy:
             if judge.mode == "all-accepted" and item.code and solution.read_text(encoding="utf-8").rstrip("\n") in (
-                item.code.rstrip("\n"), solution_text(item, judge.solution_header).rstrip("\n"),
+                normalize_newlines(item.code).rstrip("\n"),
+                normalize_newlines(solution_text(item, judge.solution_header)).rstrip("\n"),
             ):
                 continue
             raise SyncError(f"refusing to overwrite an existing archive path: {relative}")

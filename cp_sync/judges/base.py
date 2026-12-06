@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup, Comment
 
+from ..files import write_text
 from ..http import HTTP, HTTPError
 from ..model import ProblemStatement, SyncError
 from ..statement import statement_markdown
@@ -80,9 +81,9 @@ class Adapter:
             node.attrs = attrs
         try:
             Path(directory).mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(mode="w", encoding="utf-8", prefix=f"{self.config.name}-",
+            with NamedTemporaryFile(prefix=f"{self.config.name}-",
                                     suffix=".html", dir=directory, delete=False) as output:
-                output.write(str(snapshot))
+                write_text(output, str(snapshot))
                 print(f"WARNING: {self.config.name}: redacted parse diagnostics saved to {output.name}")
         except OSError:
             self.warn_once("parse-debug", "could not save parse diagnostics")
