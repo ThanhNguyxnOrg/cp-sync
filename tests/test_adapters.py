@@ -571,6 +571,32 @@ class AdaptersTest(unittest.TestCase):
                 self.assertEqual(solution.submitted_at, datetime(2025, 1, 2, 6, tzinfo=UTC))
                 self.assertEqual(adapter.source(solution), "print(3)")
 
+    def test_dmoj_browser_source_does_not_use_the_api_token(self):
+        origin = "https://dmoj.ca"
+        item = {"id": 120, "user": "alice", "result": "AC", "problem": "aplusb",
+                "date": "2025-01-02T13:00:00+07:00", "language": "PY3", "contest": None}
+
+        def check(url, path, kwargs, headers):
+            self.assertEqual(url, origin + path)
+            self.assertEqual(kwargs["headers"], headers)
+
+        token = {"Authorization": "Bearer fixture-token"}
+        for browser in ({"browser_profile": "fixture-profile"}, {"browser_cdp_url": "http://127.0.0.1:9222"}):
+            with self.subTest(browser=browser), patch.dict(os.environ, {"DMOJ_TOKEN": "fixture-token"}, clear=True):
+                adapter = self.adapter("dmoj", [
+                    (lambda url, kw: check(url, "/api/v2/submissions", kw, token), {"data": {
+                        "page_index": 1, "has_more": False, "objects": [item],
+                    }}),
+                    (lambda url, kw: check(url, "/src/120/raw", kw, {}),
+                     SimpleNamespace(headers={"Content-Type": "text/plain"}, text="print(3)")),
+                    (lambda url, kw: check(url, "/api/v2/problem/aplusb", kw, token),
+                     {"data": {"object": {"code": "aplusb", "name": "A Plus B"}}}),
+                ], write_statement=False, **browser)
+                submission, = list(adapter.list_submissions())
+                result = adapter.details(submission)
+                self.assertEqual((result.code, result.problem_name), ("print(3)", "A Plus B"))
+                self.assertFalse(adapter.http.responses)
+
     def test_dmoj_archives_best_accepted_source_with_title_statement_and_metrics(self):
         origin = "https://dmoj.ca"
         item = {"id": 119, "user": "alice", "result": "AC", "problem": "aplusb",
