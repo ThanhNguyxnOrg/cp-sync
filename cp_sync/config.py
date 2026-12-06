@@ -204,11 +204,11 @@ def load(path: Path | None, *, action_inputs=False):
             judge.handle = os.environ.get(judge.handle_env, "")
         if not judge.handle.strip():
             raise SyncError(f"{name}.handle is required")
-        if judge.browser_profile and name not in ("spoj", "vnoj"):
-            raise SyncError("browser_profile is supported only for SPOJ and VNOJ")
+        if judge.browser_profile and name not in ("spoj", "vnoj", "dmoj"):
+            raise SyncError("browser_profile is supported only for SPOJ, VNOJ and DMOJ")
         if judge.browser_cdp_url:
-            if name not in ("spoj", "vnoj"):
-                raise SyncError("browser_cdp_url is supported only for SPOJ and VNOJ")
+            if name not in ("spoj", "vnoj", "dmoj"):
+                raise SyncError("browser_cdp_url is supported only for SPOJ, VNOJ and DMOJ")
             if judge.browser_profile or judge.browser_channel:
                 raise SyncError("browser_cdp_url cannot be combined with browser_profile or browser_channel")
             cdp = urlsplit(judge.browser_cdp_url)

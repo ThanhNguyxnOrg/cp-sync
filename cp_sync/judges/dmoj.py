@@ -172,6 +172,8 @@ class DMOJ(DMOJFamily):
         token = self.config.secret("token", "DMOJ_TOKEN", optional=True)
         if token and token.strip():
             return {"Authorization": f"Bearer {token.strip()}"}
+        if self.config.browser_profile or self.config.browser_cdp_url:
+            return {}
         cookie = self.config.secret("cookie", "DMOJ_COOKIE", optional=True)
         if cookie and cookie.strip():
             return {"Cookie": cookie.strip()}

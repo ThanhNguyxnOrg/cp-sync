@@ -87,6 +87,32 @@ class BrowserProfileTest(unittest.TestCase):
                 if name == "spoj":
                     adapter.login()
 
+    def test_dmoj_browser_token_is_sent_only_on_the_requested_url(self):
+        http, context = self.http("dmoj", [])
+        context.request = Mock()
+        context.request.fetch.return_value = FakeResponse(body=b"source")
+        judge = JudgeConfig("dmoj", handle="alice", browser_profile=self.profile)
+        with patch.dict(os.environ, {"DMOJ_TOKEN": "fixture-token", "DMOJ_COOKIE": "session=fixture"}):
+            adapter = ADAPTERS["dmoj"](judge, http)
+            url = "https://dmoj.ca/src/1/raw"
+            self.assertEqual(http.text(url, headers=adapter.headers), "source")
+        context.request.fetch.assert_called_once_with(
+            url, method="GET", headers={"Authorization": "Bearer fixture-token"}, form=None, data=None,
+            max_redirects=0, timeout=35000,
+        )
+        self.assertEqual(context.pages[0].visits, [])
+        with patch.dict(os.environ, {"DMOJ_TOKEN": "", "DMOJ_COOKIE": "session=fixture"}):
+            self.assertEqual(ADAPTERS["dmoj"](judge, http).headers, {})
+
+    def test_dmoj_accepts_profile_channel_or_local_cdp(self):
+        config = Path(self.profile) / "cp-sync.yml"
+        header = "judges:\n  dmoj:\n    handle: alice\n"
+        config.write_text(header + "    browser_profile: dedicated\n    browser_channel: chrome\n")
+        judge, = load(config).judges
+        self.assertEqual((judge.browser_profile, judge.browser_channel), ("dedicated", "chrome"))
+        config.write_text(header + "    browser_cdp_url: 'http://localhost:9222'\n")
+        self.assertEqual(load(config).judges[0].browser_cdp_url, "http://localhost:9222")
+
     def test_refuses_github_hosted_runner(self):
         with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}):
             with self.assertRaises(SyncError):
@@ -172,5 +198,5 @@ class AttachedBrowserTest(unittest.TestCase):
         with self.assertRaisesRegex(SyncError, "cannot be combined"):
             load(config)
         config.write_text("judges:\n  codeforces:\n    handle: alice\n    browser_cdp_url: 'http://localhost:9222'\n")
-        with self.assertRaisesRegex(SyncError, "only for SPOJ and VNOJ"):
+        with self.assertRaisesRegex(SyncError, "only for SPOJ, VNOJ and DMOJ"):
             load(config)

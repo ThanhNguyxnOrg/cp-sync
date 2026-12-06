@@ -11,7 +11,8 @@
   SPOJ and VNOJ sign-ins stay in dedicated browser profiles under %LOCALAPPDATA%\cp-sync\profiles.
   With -CdpUrl, cp-sync instead attaches to a Chrome or Edge you started yourself with
   --remote-debugging-port on a separate --user-data-dir, and uses the sign-in in that window.
-  DMOJ uses DMOJ_TOKEN or a masked token prompt instead. The script does not save the token.
+  DMOJ uses DMOJ_TOKEN or a masked token prompt. It also uses the browser if -Browser
+  or -CdpUrl is passed explicitly. The script does not save the token.
   cp-sync does not solve or bypass access challenges.
 
 .EXAMPLE
@@ -71,9 +72,13 @@ function Publish-Import([string]$Archive, [string]$Branch, [string]$ImportBranch
 }
 
 $Judges = [ordered]@{}
+$DmojBrowser = $DmojHandle -and ($Browser -or $CdpUrl)
 if ($SpojHandle) { $Judges["spoj"] = @{ Handle = $SpojHandle; Login = "https://www.spoj.com/login/" } }
 if ($VnojHandle) { $Judges["vnoj"] = @{ Handle = $VnojHandle; Login = "https://oj.vnoi.info/accounts/login/" } }
-if ($DmojHandle) { $Judges["dmoj"] = @{ Handle = $DmojHandle } }
+if ($DmojHandle) {
+    $Judges["dmoj"] = @{ Handle = $DmojHandle }
+    if ($DmojBrowser) { $Judges["dmoj"].Login = "https://dmoj.ca/accounts/login/" }
+}
 if (-not $Judges.Count) { throw "Pass at least one of -SpojHandle, -VnojHandle, or -DmojHandle (your username on the judge, not the display name)." }
 if ($Archive -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$') { throw "-Archive must look like owner/repository." }
 
@@ -106,7 +111,7 @@ if ($LASTEXITCODE -ne 0) { throw "Install Python 3.11+ from https://www.python.o
 
 $Tool = Join-Path $env:LOCALAPPDATA "cp-sync"
 $Python = Join-Path $Tool "venv\Scripts\python.exe"
-$Package = if ($SpojHandle -or $VnojHandle) { "cp-sync[browser]" } else { "cp-sync" }
+$Package = if ($SpojHandle -or $VnojHandle -or $DmojBrowser) { "cp-sync[browser]" } else { "cp-sync" }
 Step "Installing $Package ($Ref) into $Tool"
 if (-not (Test-Path $Python)) { & py -3 -m venv (Join-Path $Tool "venv"); Check "venv creation" }
 & $Python -m pip install --quiet --upgrade pip; Check "pip upgrade"
@@ -118,7 +123,7 @@ if ($CdpUrl -and $Browser) { throw "Pass either -Browser or -CdpUrl, not both." 
 if ($CdpUrl -and $CdpUrl -notmatch '^(http|ws)://(127\.0\.0\.1|localhost|\[::1\]):\d+(/.*)?$') {
     throw "-CdpUrl must be a local address such as http://127.0.0.1:9222."
 }
-if (($SpojHandle -or $VnojHandle) -and -not $CdpUrl) {
+if ($Package -eq "cp-sync[browser]" -and -not $CdpUrl) {
     if (-not $Browser -and -not [Console]::IsInputRedirected) {
         $Installed = @(& $Python -m cp_sync.browser --list-channels); Check "Detect installed browsers"
         if ($Installed.Count) {
