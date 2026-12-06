@@ -120,7 +120,7 @@ For each judge, pass the listed action input under `with:` using the correspondi
 | Aizu Online Judge | `aizu-handle` → `vars.AIZU_HANDLE` | None |
 | Library Checker | `library-checker-handle` → `vars.LIBRARY_CHECKER_HANDLE` | None |
 | yukicoder | `yukicoder-handle` → `vars.YUKICODER_HANDLE` | None |
-| [Kattis](docs/judges.md#kattis-experimental) | `kattis-handle` → `vars.KATTIS_HANDLE` | `kattis-cookie` → `secrets.KATTIS_COOKIE` or `kattis-password` → `secrets.KATTIS_PASSWORD`; legacy `kattis-token` → `secrets.KATTIS_TOKEN` is ignored |
+| [Kattis](docs/judges.md#kattis-experimental) | `kattis-handle` → `vars.KATTIS_HANDLE` | `kattis-cookie` → `secrets.KATTIS_COOKIE` (tried first), `kattis-password` → `secrets.KATTIS_PASSWORD`; legacy `kattis-token` → `secrets.KATTIS_TOKEN` is ignored |
 | [Timus](docs/judges.md#timus-experimental) | `timus-handle` → `vars.TIMUS_HANDLE` (numeric author ID) | `timus-judge-id` → `secrets.TIMUS_JUDGE_ID` (full Judge ID)<br>`timus-password` → `secrets.TIMUS_PASSWORD` |
 | SPOJ ([self-hosted runner recommended](docs/judges.md#optional-self-hosted-runner-for-spoj-and-vnoj)) | `spoj-handle` → `vars.SPOJ_HANDLE` | `spoj-cookie` → `secrets.SPOJ_COOKIE` (preferred), or `spoj-password` → `secrets.SPOJ_PASSWORD` |
 | CodeChef | `codechef-handle` → `vars.CODECHEF_HANDLE` | `codechef-cookie` → `secrets.CODECHEF_COOKIE` |

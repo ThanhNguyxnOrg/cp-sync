@@ -101,6 +101,65 @@ class ExperimentalAdaptersTest(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
                 self.assertFalse(adapter.http.responses)
 
+    def test_kattis_rejected_cookie_restarts_history_with_password(self):
+        base = "https://open.kattis.com"
+        profile = base + "/users/alice"
+        login = base + "/login/email"
+        web_headers = {"User-Agent": WEB_USER_AGENT}
+        cookie_headers = web_headers | {"Cookie": "KattisSiteCookie=fixture-expired"}
+        row = """<tr data-submission-id="32"><td></td>
+        <td><time datetime="2025-05-04T20:00:00+02:00"></time></td><td></td>
+        <td><a href="/problems/hello">Hello</a></td><td>Accepted</td><td>0.01 s</td><td>C++</td></tr>"""
+        history, empty = (table(body, 'class="table2 double-rows"') for body in (row, ""))
+
+        def page(headers, index, body):
+            return (request(profile, headers=headers, params={"tab": "submissions", "page": index, "status": "AC"}),
+                    body)
+
+        for name, cookie_pages in (
+            ("public profile", [page(cookie_headers, 0, "<h1>Alice</h1>")]),
+            ("signed-out navigation", [page(cookie_headers, 0, '<nav><a href="/login/email">Log in</a></nav>' + empty)]),
+            ("forbidden on a later page", [page(cookie_headers, 0, history),
+                                           page(cookie_headers, 1, HTTPError("open.kattis.com", 403))]),
+            ("login redirect", [page(cookie_headers, 0, HTTPError("open.kattis.com", 302, response=SimpleNamespace(
+                headers={"Location": "/login?todo=%2Fusers%2Falice"},
+            )))]),
+        ):
+            with self.subTest(name=name):
+                adapter = self.adapter("kattis", [
+                    *cookie_pages,
+                    (request(login, headers=web_headers), KATTIS_LOGIN_FORM),
+                    (request(login, method="POST", headers=web_headers | {"Origin": base, "Referer": login},
+                             data={"user": "alice", "csrf_token": "fixture-csrf", "password": "fixture-password"}),
+                     response("")),
+                    page(web_headers, 0, history),
+                    page(web_headers, 1, empty),
+                    (request(base + "/submissions/32", headers=web_headers),
+                     '<a href="/submissions/32/source/hello.cpp">Download</a>'),
+                    (request(base + "/submissions/32/source/hello.cpp", headers=web_headers),
+                     response("int main() {}")),
+                ])
+                with patch.dict(os.environ, {"KATTIS_COOKIE": "fixture-expired"}), redirect_stdout(io.StringIO()) as out:
+                    item, = adapter.list_submissions()
+                    self.assertEqual(adapter.source(item), "int main() {}")
+                self.assertEqual(item.submission_id, "32")
+                self.assertEqual(out.getvalue(),
+                                 "WARNING: kattis: KATTIS_COOKIE rejected; falling back to KATTIS_PASSWORD\n")
+                self.assertFalse(adapter.http.responses)
+
+    def test_kattis_cookie_does_not_trigger_password_for_unrelated_error_or_missing_password(self):
+        profile = "https://open.kattis.com/users/alice"
+        for status, password in ((403, ""), (429, "fixture-password")):
+            with self.subTest(status=status):
+                adapter = self.adapter("kattis", [(profile, HTTPError("open.kattis.com", status))])
+                with patch.dict(os.environ, {
+                    "KATTIS_COOKIE": "fixture-expired", "KATTIS_PASSWORD": password,
+                }), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(adapter.list_submissions(), [])
+                self.assertIn(f"HTTP {status}", out.getvalue())
+                self.assertNotIn("falling back", out.getvalue())
+                self.assertFalse(adapter.http.responses)
+
     def test_kattis_token_alone_warns_without_making_a_request(self):
         adapter = self.adapter("kattis", [])
         with patch.dict(os.environ, {
