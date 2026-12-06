@@ -188,3 +188,13 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - docs: link one-time local import guide from README ([0711b77](https://github.com/ThanhNguyxnOrg/cp-sync/commit/0711b77ef265e1c19263041f3e5628fe0557953a))
 - docs: document browser CDP attach and installed browser choice ([fefdbe6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/fefdbe65f23e92656e8fdd02a64c2cb6d4bbe8b6))
 
+## [1.8.0] - 2026-12-06
+
+### Features
+
+- support Kattis web login for history ([b2bebd9](https://github.com/ThanhNguyxnOrg/cp-sync/commit/b2bebd9b3dc534bc8b2be6c8b53fc791dc463351))
+
+### Bug Fixes and Performance
+
+- reinstall cp-sync on every import run so stale installs are replaced ([9f521c6](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9f521c64e7fde28be6b249bdaa2c093e74343744))
+
