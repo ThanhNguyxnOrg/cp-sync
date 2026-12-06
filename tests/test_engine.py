@@ -357,8 +357,9 @@ class EngineTests(unittest.TestCase):
         http = WebFixtureHTTP(
             (request(base + "/status/alice/", headers=cookie),
              table(row(11, 0.02) + row(10, 0.01) + row(9, 0.0, "wrong answer"), 'class="problems"')),
+            (request(base + "/files/src/plain/10", method="GET", headers=cookie), HTTPError("www.spoj.com", 404)),
             (request(base + "/files/src/10/", method="GET", headers=cookie), response("<p>Not raw</p>", "text/html")),
-            (request(base + "/files/src/save/10", method="GET", headers=cookie), response("print(1)")),
+            (request(base + "/files/src/save/10", method="GET", headers=cookie), response("print(1)\r\n")),
             (request(base + "/problems/TEST/", headers=cookie), page),
         )
         settings = Config([JudgeConfig("spoj", handle="alice")],
@@ -372,6 +373,7 @@ class EngineTests(unittest.TestCase):
         folder = self.work / "platforms" / "spoj" / "test-life-the-universe-and-everything"
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ["README.md", "images", "solution.py"])
         self.assertEqual((folder / "solution.py").read_text(), "print(1)\n")
+        self.assertEqual((folder / "solution.py").read_bytes(), b"print(1)\n")
         readme = (folder / "README.md").read_text()
         self.assertTrue(readme.startswith("# Life, the Universe, and Everything\n"))
         self.assertIn("Stop reading when you see 42.", readme)
