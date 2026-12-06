@@ -214,3 +214,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - recover SPOJ and VNOJ submission history ([c18a143](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c18a143f2b4498370571abf83021f2308f966bc1))
 
+## [1.9.1] - 2026-12-06
+
+### Bug Fixes and Performance
+
+- handle Windows import preview failures ([7ea53ba](https://github.com/ThanhNguyxnOrg/cp-sync/commit/7ea53ba238a5641375a649d4a10159de7ecabdec))
+
