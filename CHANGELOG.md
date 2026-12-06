@@ -235,3 +235,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - ship timezone data for Windows imports ([5bc0036](https://github.com/ThanhNguyxnOrg/cp-sync/commit/5bc00367d166c29a48c25e4a26de516cc89c5008))
 - use signed-in browser session for DMOJ source ([0fb330c](https://github.com/ThanhNguyxnOrg/cp-sync/commit/0fb330c30287083430c25402c6453df2a78584e0))
 
+## [1.9.4] - 2026-12-06
+
+### Other changes
+
+- Wait for visible browser navigation during local imports ([cbf3544](https://github.com/ThanhNguyxnOrg/cp-sync/commit/cbf354469b198e39f46cb29c2d6ddf1b86581a0b))
+
