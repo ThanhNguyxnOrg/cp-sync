@@ -7,7 +7,7 @@ name = "cp-sync"
 version = "0.1.0"
 description = "Archive accepted competitive programming submissions in Git"
 requires-python = ">=3.11"
-dependencies = ["requests>=2.32,<3", "PyYAML>=6,<7", "beautifulsoup4>=4.12,<5", "markdownify>=1.1,<2"]
+dependencies = ["requests>=2.32,<3", "PyYAML>=6,<7", "beautifulsoup4>=4.12,<5", "markdownify>=1.1,<2", "tzdata"]
 
 [project.optional-dependencies]
 test = ["ruff>=0.11,<1"]

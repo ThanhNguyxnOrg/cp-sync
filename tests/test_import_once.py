@@ -162,8 +162,13 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
     def test_reinstalls_cp_sync_so_a_stale_install_is_replaced(self):
         self.run_import(no_push=True)
         calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
-        self.assertTrue(any(call[:2] == ["pip", "install"] and "--force-reinstall" in call and "--no-deps" in call
-                            for call in calls))
+        installs = [call for call in calls if call[:2] == ["pip", "install"]
+                    and any(arg.startswith(("cp-sync @ ", "cp-sync[browser] @ ")) for arg in call)]
+        self.assertEqual(len(installs), 2)
+        self.assertIn("--upgrade", installs[0])
+        self.assertNotIn("--no-deps", installs[0])
+        self.assertIn("--force-reinstall", installs[1])
+        self.assertIn("--no-deps", installs[1])
 
     def test_installed_browser_uses_its_own_profile_without_downloading_chromium(self):
         self.run_import(handles=("-SpojHandle", "alice", "-Browser", "chrome"), no_push=True)
