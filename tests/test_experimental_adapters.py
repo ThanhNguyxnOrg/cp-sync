@@ -466,6 +466,45 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(adapter.source(first), "print(1)")
         self.assertFalse(adapter.http.responses)
 
+    def test_spoj_distinguishes_non_status_page_from_empty_submission_table(self):
+        url = "https://www.spoj.com/status/alice/"
+        headings = "<tr><th>ID</th><th>Date</th><th>Problem</th><th>Result</th></tr>"
+        cases = (
+            ("<form id='login-form'></form>", "SPOJ status table not found"),
+            (table("<tr><td>Problem list</td></tr>", 'class="problems"'),
+             "SPOJ status table found but no submissions parsed (1 data rows)"),
+            (table(headings + "<tr><td>Different markup</td><td>Accepted</td></tr>", 'class="problems"'),
+             "SPOJ status table found but no submissions parsed (1 data rows)"),
+            (table(headings + '<tr><td colspan="4">No submissions</td></tr>', 'class="problems"'), ""),
+        )
+        for html, expected_warning in cases:
+            with self.subTest(html=html):
+                adapter = self.adapter("spoj", [(url, html)])
+                with patch.dict(os.environ, {"SPOJ_COOKIE": "session=fixture"}), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(adapter.list_submissions(), [])
+                if expected_warning:
+                    self.assertIn(expected_warning, output.getvalue())
+                else:
+                    self.assertEqual(output.getvalue(), "")
+
+    def test_spoj_accepted_status_cells_can_contain_action_links(self):
+        def row(sid, problem, title, language):
+            return f"""<tr class="kol"><td class="kol1">{sid}</td>
+            <td class="kol2">2026-12-05 16:40:41</td>
+            <td class="kol3"><a href="/problems/{problem}/">{title}</a></td>
+            <td class="statusres"><strong>accepted</strong> <a href="/edit/{sid}">edit</a>
+            <a href="/ideone/{sid}">ideone it</a></td>
+            <td class="kol5">0.22</td><td>1.0M</td><td class="slang">{language}</td></tr>"""
+
+        html = "<h1>: submissions</h1>" + table(
+            row("36132423", "BACTERIAL", "Bacterial", "CPP14")
+            + row("36132419", "BUGFUNNY", "Substring Check (Bug Funny)", "BF"), 'class="problems"',
+        )
+        adapter = self.adapter("spoj", [("https://www.spoj.com/status/alice/", html)])
+        with patch.dict(os.environ, {"SPOJ_COOKIE": "session=fixture"}):
+            self.assertEqual([(item.submission_id, item.verdict) for item in adapter.list_submissions()],
+                             [("36132423", "accepted"), ("36132419", "accepted")])
+
     def test_codechef_cookie_scoped_status_pages_and_plaintext(self):
         base = "https://www.codechef.com"
         path = base + "/status/TEST,alice"

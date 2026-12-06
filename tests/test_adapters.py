@@ -675,6 +675,41 @@ class AdaptersTest(unittest.TestCase):
         self.assertIn("Cloudflare challenge", output.getvalue())
         self.assertIn("will retry next run", output.getvalue())
 
+    def test_vnoj_history_api_404_falls_back_to_paginated_user_history(self):
+        def check_history(url, kwargs):
+            self.assertEqual(url, "https://oj.vnoi.info/api/v2/submissions")
+            self.assertEqual(kwargs["params"], {"user": "alice", "page": 1, "result": "AC"})
+
+        def row(sid, user, result):
+            return f"""<div class="submission-row" id="{sid}">
+                <div class="state"><span class="status">{result}</span><span class="language">PY3</span></div>
+                <div class="name"><a href="/problem/aplusb">A Plus B</a></div>
+                <div class="sub-info"><a href="/user/{user}">{user}</a>
+                <span class="time"><span data-iso="2025-01-02T06:00:00+00:00">Jan 2</span></span></div>
+                <div class="sub-usage"><div class="time" title="0.125s">0.13s</div></div></div>"""
+
+        origin = "https://oj.vnoi.info/submissions/user/alice/"
+        adapter = self.adapter("vnoj", [
+            (check_history, HTTPError("oj.vnoi.info", 404)),
+            (origin, '<div id="submissions-table">' + row(120, "Alice", "AC") + row(119, "bob", "AC")
+             + row(118, "Alice", "WA") + '</div><div class="bottom-pagination-bar"><a href="2">»</a></div>'),
+            (origin + "2", '<div id="submissions-table">' + row(117, "Alice", "AC") + '</div>'),
+        ])
+        first, second = adapter.list_submissions()
+        self.assertEqual((first.submission_id, second.submission_id), ("120", "117"))
+        self.assertEqual(first.problem_name, "A Plus B")
+        self.assertEqual(first.submitted_at.isoformat(), "2025-01-02T06:00:00+00:00")
+        self.assertEqual(first.runtime, 0.125)
+
+    def test_vnoj_history_404_mentions_username_when_user_page_is_missing(self):
+        origin = "https://oj.vnoi.info"
+        adapter = self.adapter("vnoj", [
+            (origin + "/api/v2/submissions", HTTPError("oj.vnoi.info", 404)),
+            (origin + "/submissions/user/alice/", HTTPError("oj.vnoi.info", 404)),
+        ])
+        with self.assertRaisesRegex(SyncError, "user page returned HTTP 404; check the VNOJ username"):
+            adapter.list_submissions()
+
     def test_atcoder_pauses_source_requests_after_cloudfront_block(self):
         adapter = self.adapter("atcoder", [
             ("https://atcoder.jp/submission", HTTPError("atcoder.jp", 403, "CloudFront block")),

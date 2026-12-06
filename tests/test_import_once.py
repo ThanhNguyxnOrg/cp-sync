@@ -186,6 +186,33 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
         self.assertIn("browser_cdp_url: 'http://127.0.0.1:9222'", config)
         self.assertNotIn("browser_profile", config)
 
+    def test_dmoj_explicit_browser_uses_profile_and_token(self):
+        self.run_import(handles=("-DmojHandle", "alice", "-Browser", "chrome"), no_push=True,
+                        token="fixture-token")
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertTrue(any(call[0] == "pip" and any(arg.startswith("cp-sync[browser] @ ") for arg in call)
+                            for call in calls))
+        self.assertNotIn(["playwright", "install", "chromium"], calls)
+        self.assertIn(
+            ["cp_sync.browser", str(self.tool / "profiles" / "dmoj-chrome"),
+             "https://dmoj.ca/accounts/login/", "--channel", "chrome"], calls,
+        )
+        self.assertEqual([call[-1] for call in calls if call[0] == "cp_sync"], [True, True])
+        self.assertIn("browser_channel: 'chrome'", (self.tool / "import-dmoj.yml").read_text())
+
+    def test_dmoj_explicit_cdp_prompts_sign_in_and_keeps_token(self):
+        _, stdout = self.run_import(handles=("-DmojHandle", "alice", "-CdpUrl", "http://127.0.0.1:9222"),
+                                    no_push=True, token="fixture-token", answers="\ny\n")
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertTrue(any(call[0] == "pip" and any(arg.startswith("cp-sync[browser] @ ") for arg in call)
+                            for call in calls))
+        self.assertFalse(any(call[0] in {"playwright", "cp_sync.browser"} for call in calls))
+        self.assertEqual([call[-1] for call in calls if call[0] == "cp_sync"], [True, True])
+        self.assertIn("Open https://dmoj.ca/accounts/login/", stdout)
+        config = (self.tool / "import-dmoj.yml").read_text()
+        self.assertIn("browser_cdp_url: 'http://127.0.0.1:9222'", config)
+        self.assertNotIn("browser_profile", config)
+
 
 @unittest.skipUnless(PWSH and os.name == "posix", "requires PowerShell and POSIX command fixtures")
 class ImportOnceTests(ImportOnceChecks, unittest.TestCase):

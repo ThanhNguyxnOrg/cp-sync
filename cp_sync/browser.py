@@ -13,7 +13,7 @@ from .config import BROWSER_CHANNELS
 from .http import HTTP
 from .model import SyncError
 
-BROWSER_JUDGES = ("spoj", "vnoj")
+BROWSER_JUDGES = ("spoj", "vnoj", "dmoj")
 
 
 class BrowserResponse:
@@ -87,8 +87,10 @@ class BrowserSession:
         url = with_params(url, params)
         extra = {key: value for key, value in (headers or {}).items()
                  if key.lower() not in ("cookie", "user-agent")}
+        # Page headers also reach subresources; keep credentials on a single request.
+        authorized = "Authorization" in CaseInsensitiveDict(extra)
         try:
-            if method == "GET":
+            if method == "GET" and not authorized:
                 self.page.set_extra_http_headers(extra)
                 response = self.page.goto(url, wait_until="load", timeout=timeout * 1000)
                 if response is None:
@@ -96,7 +98,7 @@ class BrowserSession:
                 return BrowserResponse(response.status, response.all_headers(), response.body())
             response = context.request.fetch(
                 url, method=method, headers=extra, form=data, data=json,
-                max_redirects=0 if not allow_redirects else 20, timeout=timeout * 1000,
+                max_redirects=0 if authorized or not allow_redirects else 20, timeout=timeout * 1000,
             )
             return BrowserResponse(response.status, response.headers, response.body())
         except requests.RequestException:

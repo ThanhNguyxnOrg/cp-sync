@@ -165,9 +165,9 @@ Settings on each judge:
 | `write_statement` | `true` | Write `README.md` next to the solution if available. Include title, problem link, and limits/tags/difficulty when available. LeetCode statement bodies are converted to Markdown. Existing READMEs are never overwritten. |
 | `solution_header` | `false` | Add metadata in language-appropriate comments. Unknown or unsupported languages retain unmodified source; existing managed solutions are not rewritten just to add headers. |
 | `credentials` | Judge defaults | Map credential keys to **environment variable names**, never values (e.g. `credentials: {session: PERSONAL_LC_SESSION}`). Keys and default names are listed in the [judge guide](docs/judges.md). |
-| `browser_profile` | Disabled | SPOJ and VNOJ only: opt in to a dedicated browser profile for [local or self-hosted runs](docs/judges.md#optional-browser-profile-for-spoj-and-vnoj-local-or-self-hosted). |
+| `browser_profile` | Disabled | SPOJ, VNOJ and DMOJ only: opt in to a dedicated browser profile for [local or self-hosted runs](docs/judges.md#optional-browser-profile-for-spoj-and-vnoj-local-or-self-hosted). |
 | `browser_channel` | Bundled Chromium | With `browser_profile`, choose an installed `chrome`, `chrome-beta`, `msedge`, or `msedge-beta`. |
-| `browser_cdp_url` | Disabled | SPOJ and VNOJ only: attach to a local browser you started with `--remote-debugging-port` ([guide](docs/judges.md#attaching-to-a-browser-you-started)). Cannot be combined with `browser_profile`. |
+| `browser_cdp_url` | Disabled | SPOJ, VNOJ and DMOJ only: attach to a local browser you started with `--remote-debugging-port` ([guide](docs/judges.md#attaching-to-a-browser-you-started)). Cannot be combined with `browser_profile` or `browser_channel`. |
 | `browser_headless` | `true` | In browser-profile mode, set to `false` to show the browser window during sync. |
 | `base_url` | Judge default | HTTPS origin with no path. Intended for trusted DMOJ-family installations; never send a session cookie to an origin you do not control or trust. |
 | `contests` | `[]` | Additional HackerRank contest slugs. Practice (`master`) is always included. |

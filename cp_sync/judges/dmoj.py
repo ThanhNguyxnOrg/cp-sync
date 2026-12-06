@@ -1,5 +1,6 @@
 import re
 from dataclasses import replace
+from urllib.parse import unquote, urljoin, urlsplit
 
 from ..http import HTTPError
 from ..model import (
@@ -37,13 +38,71 @@ class DMOJFamily(Adapter):
         if self.config.name != "vnoj":
             return self._list_submissions()
         try:
-            return list(self._list_submissions())
+            try:
+                return list(self._list_submissions())
+            except HTTPError as error:
+                if error.status != 404 or error.blocked_by:
+                    raise
+                return list(self._vnoj_html_submissions())
         except HTTPError as error:
+            if error.status == 404 and not error.blocked_by:
+                raise SyncError("VNOJ submission history API and user page returned HTTP 404; "
+                                "check the VNOJ username") from None
             if not error.blocked_by and error.status not in (403, 429):
                 raise
             self.warn_once("history", f"submission history blocked ({error.blocked_by or error}); "
                            "skipping this judge without writing partial history; will retry next run")
             return []
+
+    def _vnoj_html_submissions(self):
+        base_url = f"{self.base}/submissions/user/{urlpart(self.handle)}/"
+        url = base_url
+        seen = set()
+        while url:
+            if url in seen:
+                raise SyncError("VNOJ submission history repeated a page")
+            seen.add(url)
+            page = self.page(url, headers=self.headers)
+            listing = page.select_one("#submissions-table")
+            if listing is None:
+                raise SyncError("VNOJ submission history list not found; check the VNOJ username and session")
+            for row in listing.select(".submission-row"):
+                sid = row.get("id", "")
+                user = row.select_one(".sub-info a[href^='/user/']")
+                verdict = row.select_one(".state .status")
+                if not sid.isdecimal() or not user or not verdict:
+                    raise SyncError("VNOJ submission history row layout changed")
+                if unquote(urlsplit(user["href"]).path.rstrip("/").split("/")[-1]).casefold() != self.handle.casefold():
+                    continue
+                result = verdict.get_text(strip=True)
+                if result in {"QU", "P", "G"}:
+                    continue
+                verdict = normalize_verdict(result)
+                if not self.config.allows_verdict(verdict):
+                    continue
+                problem = row.select_one(".name a[href^='/problem/']")
+                lang = row.select_one(".state .language")
+                date = row.select_one(".sub-info .time [data-iso]")
+                if not (problem and lang and date):
+                    raise SyncError("VNOJ submission history is missing problem, language or timestamp")
+                when = timestamp(date["data-iso"])
+                if self.config.since and when < self.config.since:
+                    continue
+                problem_id = unquote(urlsplit(problem["href"]).path.rstrip("/").split("/")[-1])
+                runtime = row.select_one(".sub-usage .time[title]")
+                contest = row.select_one(".sub-info a.submission-contest[href^='/contest/']")
+                yield Submission(
+                    self.config.name, sid, problem_id, problem.get_text(" ", strip=True), when,
+                    lang.get_text(strip=True), f"{self.base}/submission/{sid}",
+                    f"{self.base}/problem/{urlpart(problem_id)}",
+                    contest_id=unquote(urlsplit(contest["href"]).path.split("/")[2]) if contest else "",
+                    runtime=number(runtime["title"].removesuffix("s")) if runtime else None, verdict=verdict,
+                )
+            next_page = next((link for link in page.select(".bottom-pagination-bar a[href]")
+                              if link.get_text(strip=True) == "»"), None)
+            url = urljoin(url, next_page["href"]) if next_page else ""
+            if url and (not url.startswith(base_url) or not url[len(base_url):].isdecimal()):
+                raise SyncError("VNOJ submission history returned an unexpected pagination link")
 
     def _list_submissions(self):
         page = 1
@@ -113,6 +172,8 @@ class DMOJ(DMOJFamily):
         token = self.config.secret("token", "DMOJ_TOKEN", optional=True)
         if token and token.strip():
             return {"Authorization": f"Bearer {token.strip()}"}
+        if self.config.browser_profile or self.config.browser_cdp_url:
+            return {}
         cookie = self.config.secret("cookie", "DMOJ_COOKIE", optional=True)
         if cookie and cookie.strip():
             return {"Cookie": cookie.strip()}

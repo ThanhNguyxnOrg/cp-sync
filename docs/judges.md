@@ -200,9 +200,11 @@ GitHub-hosted runners can receive a Cloudflare challenge (HTTP 403) for SPOJ or 
 
 **Public repositories:** Do not run untrusted workflows or pull requests on a self-hosted runner. A schedule/dispatch-only workflow avoids fork PR triggers, but anyone who can modify workflows or their dependencies can still put the machine at risk. Use an isolated runner with least privilege and no personal browser profile, files, or credentials on the machine.
 
-## Optional browser profile for SPOJ and VNOJ (local or self-hosted)
+<a id="optional-browser-profile-for-spoj-and-vnoj-local-or-self-hosted"></a>
 
-Off by default. Instead of a copied Cookie header, cp-sync can load SPOJ or VNOJ pages through your own signed-in browser profile with [Playwright](https://playwright.dev/python/). Use it only on your own machine or self-hosted runner; it refuses to run on GitHub-hosted runners. It adds no stealth or fingerprint changes and does not solve or wait out challenges: a Cloudflare challenge or HTTP 403 skips the judge exactly as in cookie mode. Check the judge's rules before automating your account.
+## Optional browser profile for SPOJ, VNOJ and DMOJ (local or self-hosted)
+
+Off by default. Instead of a copied Cookie header, cp-sync can load SPOJ, VNOJ or DMOJ pages through your own signed-in browser profile with [Playwright](https://playwright.dev/python/). Use it only on your own machine or self-hosted runner; it refuses to run on GitHub-hosted runners. It adds no stealth or fingerprint changes and does not solve or wait out challenges. Check the judge's rules before automating your account.
 
 1. Install the extra and a browser: `pip install "cp-sync[browser] @ git+https://github.com/ThanhNguyxnOrg/cp-sync@v1"` then `python -m playwright install chromium`.
 2. Create a dedicated profile and sign in by hand (a window opens; press Enter in the terminal after signing in): `python -m cp_sync.browser ~/.cp-sync/spoj-profile https://www.spoj.com/login/`. Use a separate directory per judge, not your everyday browser profile, which is locked while that browser is open.
@@ -218,6 +220,8 @@ judges:
 
 No `SPOJ_COOKIE`, `SPOJ_PASSWORD`, or `VNOJ_COOKIE` is needed in this mode. Sign in again with step 2 if the session expires.
 
+For DMOJ, use `https://dmoj.ca/accounts/login/` and the `dmoj` judge key. If set, `DMOJ_TOKEN` is sent as a Bearer credential with the browser context's request client, not as a page header. Otherwise cp-sync uses the browser session without a copied `DMOJ_COOKIE`.
+
 To use installed Chrome or Edge instead, add `--channel chrome` or `--channel msedge` to the sign-in command and set `browser_channel` to the same value in YAML. The beta channels are `chrome-beta` and `msedge-beta`. Use a new profile directory when switching browsers. Skip the Chromium download when selecting an installed browser, but still install the Playwright extra.
 
 <a id="windows-one-time-import-for-spoj-and-vnoj"></a>
@@ -225,7 +229,7 @@ To use installed Chrome or Edge instead, add `--channel chrome` or `--channel ms
 
 ## One-time local import
 
-Import existing SPOJ, VNOJ, or DMOJ submissions on your own machine without setting up the daily workflow, a self-hosted runner, or repository secrets. SPOJ and VNOJ use a dedicated browser profile; DMOJ uses an API token and does not open a browser. Both scripts preview the import and create local commits. If you confirm publishing, they push a new `cp-sync/import-<yyyyMMdd-HHmmss>` branch for a pull request rather than pushing directly to the base branch.
+Import existing SPOJ, VNOJ, or DMOJ submissions on your own machine without setting up the daily workflow, a self-hosted runner, or repository secrets. SPOJ and VNOJ use a dedicated browser profile. The DMOJ importer uses an API token and opens a browser for DMOJ only when you explicitly pass a browser or CDP option. Both scripts preview the import and create local commits. If you confirm publishing, they push a new `cp-sync/import-<yyyyMMdd-HHmmss>` branch for a pull request rather than pushing directly to the base branch.
 
 Install Python 3.11+ and Git, then configure your Git author name and email. Use a desktop session for SPOJ or VNOJ sign-in. Replace the example repository and usernames, and pass only the handles you want to import.
 
@@ -247,9 +251,11 @@ curl -fsSLo import-once.sh https://raw.githubusercontent.com/ThanhNguyxnOrg/cp-s
 bash import-once.sh --archive owner/archive-repo --spoj-handle spoj-username --vnoj-handle vnoj-username --dmoj-handle dmoj-username
 ```
 
-### Choosing a browser for SPOJ or VNOJ
+<a id="choosing-a-browser-for-spoj-or-vnoj"></a>
 
-Bundled Chromium is the default. When you run an importer interactively and it finds Chrome or Edge in its standard installation location, it offers a numbered menu; press Enter to keep Chromium. You can also append `-Browser chrome` (PowerShell) or `--browser chrome` (Bash). The other choices are `chromium`, `chrome-beta`, `msedge` and `msedge-beta`. Selecting an installed browser skips the bundled Chromium download.
+### Choosing a browser
+
+Bundled Chromium is the default for SPOJ and VNOJ. When you import either judge interactively and the importer finds Chrome or Edge in its standard installation location, it offers a numbered menu; press Enter to keep Chromium. You can also append `-Browser chrome` (PowerShell) or `--browser chrome` (Bash). The other choices are `chromium`, `chrome-beta`, `msedge` and `msedge-beta`. Selecting an installed browser skips the bundled Chromium download. Selecting a browser from the menu does not opt DMOJ in; pass the flag explicitly to use a browser for DMOJ.
 
 Each judge and browser gets its own cp-sync profile. Selecting the same browser you use every day does not reuse its signed-in session: browsers can lock the active profile, Chrome restricts automation of its default data directory, and stored cookies may be encrypted for a specific browser installation. Sign in to the dedicated profile the first time.
 
@@ -267,7 +273,7 @@ google-chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.cache/cp-sync
 bash import-once.sh --archive owner/archive --spoj-handle alice --cdp-url http://127.0.0.1:9222
 ```
 
-On macOS, start `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` with the same flags; for Edge, use `msedge.exe` or `Microsoft Edge`. The importer asks you to sign in to SPOJ or VNOJ in that window and press Enter. cp-sync opens and closes only its own tab and never closes your browser. `-CdpUrl` / `--cdp-url` cannot be combined with `-Browser` / `--browser`, accepts only `localhost`, `127.0.0.1` or `[::1]`, and is refused on GitHub-hosted runners. It does not solve or work around access challenges; a judge that still returns a challenge is skipped. In YAML, the same mode is `browser_cdp_url: http://127.0.0.1:9222` instead of `browser_profile`.
+On macOS, start `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` with the same flags; for Edge, use `msedge.exe` or `Microsoft Edge`. The importer asks you to sign in to each selected judge in that window and press Enter. For DMOJ, the script still requires your API token. cp-sync opens and closes only its own tab and never closes your browser. `-CdpUrl` / `--cdp-url` cannot be combined with `-Browser` / `--browser`, accepts only `localhost`, `127.0.0.1` or `[::1]`, and is refused on GitHub-hosted runners. It does not solve or work around access challenges; a judge that still returns a challenge is skipped. In YAML, the same mode is `browser_cdp_url: http://127.0.0.1:9222` instead of `browser_profile`.
 
 ### Credentials and publishing
 
@@ -291,6 +297,8 @@ The scripts archive only judges whose previews verified new accessible submissio
 | Codeforces API failure or metadata but no source | Verify the handle and both values against the account's API settings. Try an owned submission from a finished contest; the API may omit source. |
 | Kattis login returns a non-200 status | Re-download `.kattisrc` from Open Kattis and verify that the variable and secret contain the exact `[user]` values from the same account. If login succeeds but source is unavailable, confirm that the Accepted submission has a single downloadable source file while signed into that account. |
 | SPOJ source unavailable or login rejected | Recheck the SPOJ username and Cookie header (or site password if no cookie is configured). Confirm the same submission has viewable code in the browser. |
+| SPOJ status table missing or unrecognized | Open `https://www.spoj.com/status/<username>/` and verify that it shows the expected account's submission history, not a sign-in page or another page. An empty recognized table can mean there are no submissions; existing records may also be excluded by verdict filters. |
+| VNOJ history unavailable | If `/api/v2/submissions` returns HTTP 404, cp-sync tries the user's HTML submission history. If that page is also missing, check the exact profile username rather than the display name. |
 | `Timus rejected the Judge ID or password for source access` | Verify the full Judge ID (including its suffix) and password belong to the same account as the numeric author ID. Update the repository secrets if needed. |
 | `Timus returned the authentication form after source login` | Timus returned the form without a recognized credential error. Verify that you can open the same submission's source on Timus; this warning alone does not identify a bad password. |
 | `Timus returned an unexpected response format instead of raw source` | If the submission's source opens on Timus, report the warning and submission link to cp-sync without sharing credentials or downloaded source. This warning alone does not indicate rejected credentials. |

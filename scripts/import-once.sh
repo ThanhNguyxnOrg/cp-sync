@@ -50,7 +50,9 @@ umask 077
 tool=${XDG_DATA_HOME:-"$HOME/.local/share"}/cp-sync
 python=$tool/venv/bin/python
 package=cp-sync
-if [[ -n $spoj_handle || -n $vnoj_handle ]]; then package='cp-sync[browser]'; fi
+dmoj_login=
+if [[ -n $dmoj_handle && ( -n $browser || -n $cdp_url ) ]]; then dmoj_login=https://dmoj.ca/accounts/login/; fi
+if [[ -n $spoj_handle || -n $vnoj_handle || -n $dmoj_login ]]; then package='cp-sync[browser]'; fi
 step "Installing $package ($ref) into $tool"
 [[ -x $python ]] || python3 -m venv "$tool/venv"
 "$python" -m pip install --quiet --upgrade "$package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$ref"
@@ -116,7 +118,7 @@ for name in spoj vnoj dmoj; do
     case $name in
         spoj) handle=$spoj_handle; login=https://www.spoj.com/login/ ;;
         vnoj) handle=$vnoj_handle; login=https://oj.vnoi.info/accounts/login/ ;;
-        dmoj) handle=$dmoj_handle; login= ;;
+        dmoj) handle=$dmoj_handle; login=$dmoj_login ;;
     esac
     [[ -n $handle ]] || continue
     if [[ -n $login && -n $cdp_url ]]; then
