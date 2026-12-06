@@ -20,6 +20,7 @@ from .engine import (
     warn_judge_failure,
     write,
 )
+from .files import normalize_newlines
 from .images import StatementImages, image_links
 from .judges import ADAPTERS
 from .model import JudgeSyncError, language, timestamp, urlpart
@@ -92,7 +93,8 @@ def match_source(git, adapter, path, records, cache, budget):
         detail = cache[sid]
         if not detail or not detail.code:
             complete = False
-        elif src in (detail.code.rstrip("\n"), solution_text(detail, True).rstrip("\n")):
+        elif src in (normalize_newlines(detail.code).rstrip("\n"),
+                     normalize_newlines(solution_text(detail, True)).rstrip("\n")):
             by_content.append(detail)
     if complete and len(by_content) == 1:
         return by_content[0]
