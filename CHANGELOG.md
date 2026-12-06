@@ -228,3 +228,10 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 - archive VNOJ statements and normalize DMOJ-family metrics ([0e747c2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/0e747c2474c98ab7969652dca954add1ddada9b3))
 - write archive text files with LF line endings ([9d7cf22](https://github.com/ThanhNguyxnOrg/cp-sync/commit/9d7cf2274d37abaa2d1db072d5d5e924881a2d35))
 
+## [1.9.3] - 2026-12-06
+
+### Bug Fixes and Performance
+
+- ship timezone data for Windows imports ([5bc0036](https://github.com/ThanhNguyxnOrg/cp-sync/commit/5bc00367d166c29a48c25e4a26de516cc89c5008))
+- use signed-in browser session for DMOJ source ([0fb330c](https://github.com/ThanhNguyxnOrg/cp-sync/commit/0fb330c30287083430c25402c6453df2a78584e0))
+
