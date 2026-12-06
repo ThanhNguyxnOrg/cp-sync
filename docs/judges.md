@@ -285,6 +285,8 @@ If Cloudflare challenges a page (for example, SPOJ history or a DMOJ source down
 
 The scripts archive only judges whose previews verified new accessible submissions. If verification does not succeed or the site still denies access, the importer skips that judge's blocked work. If you can still view your own submissions on the official site, you can add them manually. For recurring runs instead of a one-time import, see the [optional self-hosted setup](#optional-self-hosted-runner-for-spoj-and-vnoj).
 
+SPOJ source import tries the site's plaintext view first. If the browser receives a source file attachment instead, cp-sync reads it and removes its temporary copy; there is nothing to open or move from Chrome's Downloads list.
+
 If SPOJ or VNOJ cannot parse a history page, or VNOJ cannot find a statement in a loaded problem page, the importer prints the path of a redacted HTML snapshot in its local `debug` directory. A blocked request does not reach the parser and does not produce a snapshot. The snapshot keeps structural markup but removes cookies, HTTP headers, link targets and account or submission text. Review it before sharing. To enable the same diagnostic when running cp-sync directly, set `CP_SYNC_DEBUG_DIR` to a local directory outside the archive.
 
 ## Verify a first run

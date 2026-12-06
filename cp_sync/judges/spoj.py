@@ -146,15 +146,17 @@ class SPOJ(ExperimentalWebAdapter):
         return None, None
 
     def public_source(self, submission):
-        try:
-            code = self.download(submission.url, html_selector="pre#source, pre.source")
-        except HTTPError as error:
-            if error.blocked_by or error.status != 404:
-                raise
-        else:
-            if code and code.strip():
-                return code
-        return self.download(f"{self.base}/files/src/save/{urlpart(submission.submission_id)}")
+        sid = urlpart(submission.submission_id)
+        for url in (f"{self.base}/files/src/plain/{sid}", submission.url):
+            try:
+                code = self.download(url, html_selector="pre#source, pre.source")
+            except HTTPError as error:
+                if error.blocked_by or error.status != 404:
+                    raise
+            else:
+                if code and code.strip():
+                    return code
+        return self.download(f"{self.base}/files/src/save/{sid}")
 
     @staticmethod
     def problem_title(problem_id, label):

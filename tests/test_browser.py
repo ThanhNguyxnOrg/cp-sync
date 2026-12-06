@@ -34,6 +34,7 @@ class FakePage:
         self.main_frame = object()
         self.listeners = []
         self.followups = []
+        self.download_listeners = []
         self.url = "about:blank"
         self.dom = Mock(return_value=None)
 
@@ -50,16 +51,15 @@ class FakePage:
         return self.emit(url, self.responses.pop(0))
 
     def on(self, event, listener):
-        assert event == "response"
-        self.listeners.append(listener)
+        (self.listeners if event == "response" else self.download_listeners).append(listener)
 
     def remove_listener(self, event, listener):
-        assert event == "response"
-        self.listeners.remove(listener)
+        (self.listeners if event == "response" else self.download_listeners).remove(listener)
 
     def emit(self, url, response):
         response.url = url
-        response.request = SimpleNamespace(method="GET", is_navigation_request=lambda: True, frame=self.main_frame)
+        response.request = SimpleNamespace(method="GET", is_navigation_request=lambda: True, frame=self.main_frame,
+                                           url=url, redirected_from=None)
         for listener in self.listeners:
             listener(response)
         return response
@@ -111,6 +111,45 @@ class BrowserProfileTest(unittest.TestCase):
             http.text("https://oj.vnoi.info/api/v2/submissions")
         self.assertEqual(caught.exception.blocked_by, "Cloudflare challenge")
         self.assertEqual(context.pages[0].visits, ["https://oj.vnoi.info/api/v2/submissions"])
+
+    def test_browser_attachment_uses_response_headers_and_deletes_download(self):
+        url = "https://www.spoj.com/files/src/save/10"
+        data = b"print(1)\r\n"
+        for status, headers in ((200, {"Content-Disposition": "attachment", "Content-Type": "application/octet-stream"}),
+                                (200, {"Content-Disposition": "attachment"}),
+                                (403, {"Content-Disposition": "attachment", "CF-Mitigated": "challenge"})):
+            with self.subTest(status=status, headers=headers), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "download"
+                path.write_bytes(data)
+                http, context = self.http("spoj", [])
+                page = context.pages[0]
+                download = Mock(url=url)
+                download.path.return_value = path
+                download.delete.side_effect = path.unlink
+
+                def start_download(target, **kwargs):
+                    self.assertEqual(target, url)
+                    page.emit(target, FakeResponse(status, headers))
+                    raise RuntimeError("Page.goto: Download is starting")
+
+                page.goto = Mock(side_effect=start_download)
+                page.wait_for_event = Mock(return_value=download)
+                if status == 200:
+                    result = http.request("GET", url)
+                    self.assertEqual(result.content, data)
+                    self.assertEqual(result.headers["Content-Type"], headers.get("Content-Type", "text/plain"))
+                    self.assertFalse(path.exists())
+                    download.delete.assert_called_once()
+                    page.wait_for_event.assert_called_once()
+                else:
+                    with self.assertRaises(HTTPError) as error:
+                        http.request("GET", url)
+                    self.assertEqual((error.exception.status, error.exception.blocked_by), (403, "Cloudflare challenge"))
+                    page.wait_for_event.assert_not_called()
+                    download.path.assert_not_called()
+                page.goto.assert_called_once()
+                self.assertEqual(page.listeners, [])
+                self.assertEqual(page.download_listeners, [])
 
     def test_interactive_browser_uses_a_real_followup_response_without_renavigating(self):
         url = "https://www.spoj.com/status/alice/"
@@ -315,7 +354,7 @@ class AttachedBrowserTest(unittest.TestCase):
         with (patch.dict(os.environ, {"CP_SYNC_INTERACTIVE": "1"}), patch("sys.stdin.isatty", return_value=True),
               patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(
                   Error=RuntimeError, TimeoutError=TimeoutError,
-              )}), patch("cp_sync.browser.monotonic", side_effect=[0, 31, 31, 31, 31, 31]),
+              )}), patch("cp_sync.browser.monotonic", side_effect=[0, 0, 31, 31, 31, 31, 31]),
               patch("cp_sync.browser.wait_for_enter", side_effect=confirm)):
             item, = adapter.list_submissions()
         self.assertEqual((item.submission_id, item.problem_id, item.verdict, item.language),

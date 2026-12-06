@@ -169,10 +169,7 @@ class BrowserSession:
         if interactive:
             self.page.on("response", record)
         try:
-            first = self.page.goto(url, wait_until="load", timeout=timeout * 1000)
-            if first is None:
-                raise requests.ConnectionError("browser returned no response")
-            blocked = navigation_response(first)
+            first, blocked = self.goto(url, timeout)
             if not blocked.cloudflare_challenge():
                 return blocked
             if interactive:
@@ -193,6 +190,55 @@ class BrowserSession:
         finally:
             if interactive:
                 self.page.remove_listener("response", record)
+
+    def goto(self, url, timeout):
+        responses = []
+        downloads = []
+        deadline = monotonic() + timeout
+
+        def record(response):
+            request = response.request
+            if not request.is_navigation_request() or request.frame != self.page.main_frame:
+                return
+            while request.redirected_from is not None:
+                request = request.redirected_from
+            if request.url == url:
+                responses.append(response)
+
+        def record_download(download):
+            downloads.append(download)
+
+        self.page.on("response", record)
+        self.page.on("download", record_download)
+        try:
+            try:
+                response = self.page.goto(url, wait_until="load", timeout=timeout * 1000)
+            except Exception as error:
+                if "Download is starting" not in str(error) or not responses:
+                    raise
+                response = responses[-1]
+                headers = CaseInsensitiveDict(response.all_headers())
+                if not 200 <= response.status < 300 or headers.get("CF-Mitigated", "").lower() == "challenge":
+                    return response, BrowserResponse(response.status, headers, b"")
+                download = next((item for item in downloads if item.url == response.url), None)
+                if download is None:
+                    remaining = (deadline - monotonic()) * 1000
+                    if remaining <= 0:
+                        raise
+                    download = self.page.wait_for_event(
+                        "download", predicate=lambda item: item.url == response.url, timeout=remaining,
+                    )
+                headers.setdefault("Content-Type", "text/plain")
+                try:
+                    return response, BrowserResponse(response.status, headers, Path(download.path()).read_bytes())
+                finally:
+                    download.delete()
+            if response is None:
+                raise requests.ConnectionError("browser returned no response")
+            return response, navigation_response(response)
+        finally:
+            self.page.remove_listener("download", record_download)
+            self.page.remove_listener("response", record)
 
     def read_spoj_status(self, url, *, deadline, include_user_tabs):
         from playwright.sync_api import Error as PlaywrightError

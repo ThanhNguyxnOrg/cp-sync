@@ -502,6 +502,7 @@ class ExperimentalAdaptersTest(unittest.TestCase):
             (profile, table(row(11, "accepted") + row(10, "wrong answer"), 'class="problems"')
              + '<a href="?start=20" rel="next">Next</a>'),
             (profile + "?start=20", table(row(8, "accepted"), 'class="problems"')),
+            (base + "/files/src/plain/11", HTTPError("www.spoj.com", 404)),
             (base + "/files/src/11/", HTTPError("www.spoj.com", 404)),
             (base + "/files/src/save/11", response("print(1)")),
         ])
@@ -510,6 +511,12 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertEqual(first.submitted_at.isoformat(), "2025-05-04T20:00:00+00:00")
         self.assertEqual(language(first.language)[1], "py")
         self.assertEqual(adapter.source(first), "print(1)")
+        self.assertFalse(adapter.http.responses)
+
+    def test_spoj_uses_plaintext_source_without_requesting_a_download(self):
+        url = "https://www.spoj.com/files/src"
+        adapter = self.adapter("spoj", [(url + "/plain/11", response("print(1)\r\n"))])
+        self.assertEqual(adapter.source(SimpleNamespace(submission_id="11", url=url + "/11/")), "print(1)\r\n")
         self.assertFalse(adapter.http.responses)
 
     def test_spoj_distinguishes_non_status_page_from_empty_submission_table(self):
