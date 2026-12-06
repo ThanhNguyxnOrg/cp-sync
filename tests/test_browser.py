@@ -34,12 +34,19 @@ class FakePage:
         self.main_frame = object()
         self.listeners = []
         self.followups = []
+        self.url = "about:blank"
+        self.dom = Mock(return_value=None)
+
+    def locator(self, selector):
+        assert selector == "html"
+        return SimpleNamespace(evaluate=self.dom)
 
     def set_extra_http_headers(self, headers):
         self.extra = headers
 
     def goto(self, url, **kwargs):
         self.visits.append(url)
+        self.url = url
         return self.emit(url, self.responses.pop(0))
 
     def on(self, event, listener):
@@ -117,8 +124,9 @@ class BrowserProfileTest(unittest.TestCase):
             (url, FakeResponse(200, body=b"<table>Follow-up response</table>")),
         ]
         with (patch.dict(os.environ, {"CP_SYNC_INTERACTIVE": "1"}), patch("sys.stdin.isatty", return_value=True),
-              patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(TimeoutError=TimeoutError)}),
-              patch("builtins.input") as confirm):
+              patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(
+                  Error=RuntimeError, TimeoutError=TimeoutError,
+              )}), patch("cp_sync.browser.wait_for_enter") as confirm):
             self.assertEqual(http.text(url), "<table>Follow-up response</table>")
         confirm.assert_not_called()
         self.assertEqual(page.visits, [url])
@@ -138,11 +146,12 @@ class BrowserProfileTest(unittest.TestCase):
                     self.assertEqual(page.visits, [url])
                     if verified:
                         page.emit(url, FakeResponse(200, {"content-type": "text/plain; charset=utf-8"}, raw))
+                    return True
 
                 with (patch.dict(os.environ, {"CP_SYNC_INTERACTIVE": "1"}),
                       patch("sys.stdin.isatty", return_value=True), patch("sys.stderr") as stderr,
                       patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(TimeoutError=TimeoutError)}),
-                      patch("builtins.input", side_effect=verify) as confirm):
+                      patch("cp_sync.browser.wait_for_enter", side_effect=lambda _: verify()) as confirm):
                     if verified:
                         response = http.request("GET", url)
                         self.assertEqual((response.status_code, response.headers["Content-Type"], response.content),
@@ -152,7 +161,7 @@ class BrowserProfileTest(unittest.TestCase):
                             http.request("GET", url)
                         self.assertEqual((caught.exception.status, caught.exception.blocked_by),
                                          (403, "Cloudflare challenge"))
-                confirm.assert_called_once_with()
+                confirm.assert_called_once_with(120)
                 self.assertIn("Complete the check in the cp-sync tab", stderr.write.call_args_list[0].args[0])
                 self.assertEqual(page.visits, [url])
                 self.assertEqual(page.listeners, [])
@@ -258,6 +267,7 @@ class BrowserProfileTest(unittest.TestCase):
 class FakeAttached:
     def __init__(self, responses):
         self.page = FakePage(responses)
+        self.pages = [self.page]
         self.page.close = Mock()
         self.detach = Mock()
 
@@ -281,6 +291,39 @@ class AttachedBrowserTest(unittest.TestCase):
         attached.detach.assert_called_once()
         adapter = ADAPTERS["vnoj"](judge, http)
         self.assertNotIn("Cookie", adapter.headers)
+
+    def test_spoj_status_can_be_read_from_the_visible_tab_only_after_enter(self):
+        url = "https://www.spoj.com/status/alice/"
+        challenge = FakeResponse(403, {"cf-mitigated": "challenge"})
+        fixture = Path(__file__).parent / "fixtures" / "spoj_public_status.html"
+        attached = FakeAttached([challenge])
+        user_tab = FakePage([])
+        user_tab.url = url
+        user_tab.dom.return_value = fixture.read_text()
+        other_tab = FakePage([])
+        other_tab.url = "https://www.spoj.com/status/bob/"
+        attached.pages.extend([user_tab, other_tab])
+        judge = JudgeConfig("spoj", handle="alice", browser_cdp_url="http://127.0.0.1:9222")
+        http = browser_http(judge, 0, launcher=lambda *_: attached)
+        adapter = ADAPTERS["spoj"](judge, http)
+
+        def confirm(seconds):
+            self.assertEqual(seconds, 120)
+            user_tab.dom.assert_not_called()
+            return True
+
+        with (patch.dict(os.environ, {"CP_SYNC_INTERACTIVE": "1"}), patch("sys.stdin.isatty", return_value=True),
+              patch.dict("sys.modules", {"playwright.sync_api": SimpleNamespace(
+                  Error=RuntimeError, TimeoutError=TimeoutError,
+              )}), patch("cp_sync.browser.monotonic", side_effect=[0, 31, 31, 31, 31, 31]),
+              patch("cp_sync.browser.wait_for_enter", side_effect=confirm)):
+            item, = adapter.list_submissions()
+        self.assertEqual((item.submission_id, item.problem_id, item.verdict, item.language),
+                         ("10001", "CPCRC1C", "accepted", "PYTHON3"))
+        self.assertEqual(item.submitted_at.isoformat(), "2025-11-21T09:09:44+00:00")
+        self.assertEqual(attached.page.visits, [url])
+        self.assertEqual(user_tab.visits, [])
+        other_tab.dom.assert_not_called()
 
     def test_cdp_url_validation(self):
         folder = Path(tempfile.mkdtemp())
