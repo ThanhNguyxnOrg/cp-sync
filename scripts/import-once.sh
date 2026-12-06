@@ -54,6 +54,7 @@ if [[ -n $spoj_handle || -n $vnoj_handle ]]; then package='cp-sync[browser]'; fi
 step "Installing $package ($ref) into $tool"
 [[ -x $python ]] || python3 -m venv "$tool/venv"
 "$python" -m pip install --quiet --upgrade "$package @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$ref"
+"$python" -m pip install --quiet --force-reinstall --no-deps "cp-sync @ git+https://github.com/ThanhNguyxnOrg/cp-sync@$ref"
 channel=
 if [[ $package != cp-sync && -z $cdp_url ]]; then
     if [[ -z $browser && -t 0 ]]; then

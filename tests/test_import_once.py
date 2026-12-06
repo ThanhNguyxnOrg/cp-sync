@@ -159,6 +159,12 @@ if sys.argv[1:3] == ["-m", "cp_sync"] and "--dry-run" not in sys.argv:
             ["import-spoj.yml", True], ["import-vnoj.yml", True], ["import-vnoj.yml", False],
         ])
 
+    def test_reinstalls_cp_sync_so_a_stale_install_is_replaced(self):
+        self.run_import(no_push=True)
+        calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
+        self.assertTrue(any(call[:2] == ["pip", "install"] and "--force-reinstall" in call and "--no-deps" in call
+                            for call in calls))
+
     def test_installed_browser_uses_its_own_profile_without_downloading_chromium(self):
         self.run_import(handles=("-SpojHandle", "alice", "-Browser", "chrome"), no_push=True)
         calls = [json.loads(line) for line in self.sync_log.read_text().splitlines()]
