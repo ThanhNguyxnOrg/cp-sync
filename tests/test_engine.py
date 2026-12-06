@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -70,6 +70,12 @@ class EngineTests(unittest.TestCase):
         adapters = {name: (lambda _, items=items: FixtureAdapter(items))
                     for name, items in feeds.items()}
         return run(self.git, settings, adapters=adapters, **options)
+
+    def test_windows_paths_allow_vnoj_readme_during_preview(self):
+        config = Config([JudgeConfig("vnoj", handle="alice", write_statement=True)])
+        with patch("cp_sync.engine.Path", PureWindowsPath), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.execute(config, {"vnoj": [record("vnoj", 1, 1700000000)]}, dry_run=True), 0)
+        self.assertIn("Would archive platforms/vnoj/problem/solution.cpp", output.getvalue())
 
     def test_one_commit_per_accepted_submission_with_original_dates_and_stats(self):
         config = Config([

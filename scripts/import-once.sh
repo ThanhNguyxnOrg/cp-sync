@@ -108,6 +108,7 @@ fi
 sync_judge() (
     local name=$1
     shift
+    export CP_SYNC_DEBUG_DIR="$tool/debug"
     if [[ $name == dmoj ]]; then export DMOJ_TOKEN=$dmoj_token; fi
     "$python" -m cp_sync --config "$tool/import-$name.yml" --workspace "$directory" "$@"
 )

@@ -65,12 +65,14 @@ class DMOJFamily(Adapter):
             page = self.page(url, headers=self.headers)
             listing = page.select_one("#submissions-table")
             if listing is None:
+                self.save_parse_debug(page)
                 raise SyncError("VNOJ submission history list not found; check the VNOJ username and session")
             for row in listing.select(".submission-row"):
                 sid = row.get("id", "")
                 user = row.select_one(".sub-info a[href^='/user/']")
                 verdict = row.select_one(".state .status")
                 if not sid.isdecimal() or not user or not verdict:
+                    self.save_parse_debug(page)
                     raise SyncError("VNOJ submission history row layout changed")
                 if unquote(urlsplit(user["href"]).path.rstrip("/").split("/")[-1]).casefold() != self.handle.casefold():
                     continue
@@ -84,11 +86,17 @@ class DMOJFamily(Adapter):
                 lang = row.select_one(".state .language")
                 date = row.select_one(".sub-info .time [data-iso]")
                 if not (problem and lang and date):
+                    self.save_parse_debug(page)
                     raise SyncError("VNOJ submission history is missing problem, language or timestamp")
                 when = timestamp(date["data-iso"])
                 if self.config.since and when < self.config.since:
                     continue
-                problem_id = unquote(urlsplit(problem["href"]).path.rstrip("/").split("/")[-1])
+                problem_path = unquote(urlsplit(problem["href"]).path)
+                match = re.fullmatch(r"/problem/([A-Za-z0-9_-]+)/?", problem_path)
+                if not match:
+                    self.save_parse_debug(page)
+                    raise SyncError("VNOJ submission history returned an invalid problem code")
+                problem_id = match[1]
                 runtime = row.select_one(".sub-usage .time[title]")
                 contest = row.select_one(".sub-info a.submission-contest[href^='/contest/']")
                 yield Submission(
@@ -168,10 +176,24 @@ class DMOJ(DMOJFamily):
         self.problems = {}
         self.statements = {}
 
+    def _list_submissions(self):
+        try:
+            yield from super()._list_submissions()
+        except HTTPError as error:
+            if error.status == 400 and not error.blocked_by and "Authorization" in self.headers:
+                body = error.response.text.strip() if error.response is not None else ""
+                if body == "Invalid authorization header":
+                    raise SyncError("DMOJ rejected the API token format (HTTP 400); "
+                                    "copy the token from Edit Profile without the Bearer prefix") from None
+                raise SyncError("DMOJ rejected the submission history request (HTTP 400); "
+                                "check the DMOJ username and API token") from None
+            raise
+
     def credential_headers(self):
         token = self.config.secret("token", "DMOJ_TOKEN", optional=True)
         if token and token.strip():
-            return {"Authorization": f"Bearer {token.strip()}"}
+            value = re.sub(r"^bearer\s+", "", token.strip(), count=1, flags=re.IGNORECASE)
+            return {"Authorization": f"Bearer {value}"}
         if self.config.browser_profile or self.config.browser_cdp_url:
             return {}
         cookie = self.config.secret("cookie", "DMOJ_COOKIE", optional=True)
