@@ -5,7 +5,7 @@ import re
 import sys
 from functools import partial
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import requests
@@ -17,6 +17,15 @@ from .model import SyncError
 
 BROWSER_JUDGES = ("spoj", "vnoj", "dmoj")
 CHALLENGE_TITLE = re.compile(rb"<title[^>]*>\s*just a moment(?:\.{3}|\xe2\x80\xa6)?\s*</title>", re.I)
+SPOJ_STATUS_DOM = """(html, url) => {
+    if (location.href.split("#", 1)[0] !== url) return null;
+    return [...html.querySelectorAll("table")].some(table => {
+        const header = [...table.rows].find(row => [...row.cells].some(cell => cell.tagName === "TH"));
+        const headings = header ? [...header.cells].map(cell => cell.textContent.trim().toLowerCase()) : [];
+        return ["id", "date", "problem", "result"].every(name => headings.includes(name)) &&
+            (headings.includes("lang") || headings.includes("language"));
+    }) ? html.outerHTML : null;
+}"""
 
 
 class BrowserResponse:
@@ -53,6 +62,29 @@ def with_params(url, params):
 
 def github_hosted():
     return os.environ.get("RUNNER_ENVIRONMENT", "").strip().lower() == "github-hosted"
+
+
+def is_spoj_status(url):
+    parts = urlsplit(url)
+    return parts.hostname in ("www.spoj.com", "spoj.com") and parts.path.startswith("/status/")
+
+
+def wait_for_enter(timeout):
+    if sys.platform == "win32":
+        import msvcrt
+
+        deadline = monotonic() + timeout
+        while monotonic() < deadline:
+            if msvcrt.kbhit() and msvcrt.getwch() in ("\r", "\n"):
+                return True
+            sleep(0.05)
+        return False
+
+    from select import select
+
+    if not select([sys.stdin], [], [], timeout)[0]:
+        return False
+    return bool(sys.stdin.readline())
 
 
 class BrowserSession:
@@ -121,6 +153,7 @@ class BrowserSession:
     def navigate(self, url, timeout):
         interactive = ((self.cdp_url or not self.headless)
                        and os.environ.get("CP_SYNC_INTERACTIVE") == "1" and sys.stdin.isatty())
+        spoj_status = interactive and is_spoj_status(url)
         candidates = []
 
         def verified_navigation(response):
@@ -143,17 +176,17 @@ class BrowserSession:
             if not blocked.cloudflare_challenge():
                 return blocked
             if interactive:
-                final = self.wait_for_verified_response(verified_navigation, candidates, first, 30000)
+                final = self.wait_for_verified_response(url, verified_navigation, candidates, first, 30000,
+                                                        spoj_status=spoj_status)
                 if final is not None:
                     return final
-                print("Complete the check in the cp-sync tab in your browser, then press Enter "
-                      "(Ctrl+C to cancel).", file=sys.stderr, flush=True)
-                try:
-                    input()
-                except EOFError:
-                    pass
-                else:
-                    final = self.wait_for_verified_response(verified_navigation, candidates, first, 5000)
+                instruction = ("Once the requested SPOJ status table is visible in this browser, press Enter"
+                               if spoj_status else
+                               "Complete the check in the cp-sync tab in your browser, then press Enter")
+                print(f"{instruction} (within 2 minutes; Ctrl+C to cancel).", file=sys.stderr, flush=True)
+                if wait_for_enter(120):
+                    final = self.wait_for_verified_response(url, verified_navigation, candidates, first, 5000,
+                                                            spoj_status=spoj_status, include_user_tabs=True)
                     if final is not None:
                         return final
             raise HTTPError(urlsplit(url).hostname, blocked.status_code, "Cloudflare challenge", response=blocked)
@@ -161,7 +194,28 @@ class BrowserSession:
             if interactive:
                 self.page.remove_listener("response", record)
 
-    def wait_for_verified_response(self, predicate, candidates, first, timeout):
+    def read_spoj_status(self, url, *, deadline, include_user_tabs):
+        from playwright.sync_api import Error as PlaywrightError
+
+        pages = [self.page]
+        if include_user_tabs and self.cdp_url:
+            pages.extend(page for page in self.context.pages if page is not self.page)
+        for page in pages:
+            if page.url.split("#", 1)[0] != url:
+                continue
+            remaining = (deadline - monotonic()) * 1000
+            if remaining <= 0:
+                return None
+            try:
+                html = page.locator("html").evaluate(SPOJ_STATUS_DOM, url, timeout=min(750, remaining))
+            except PlaywrightError:
+                continue
+            if html:
+                return BrowserResponse(200, {"Content-Type": "text/html"}, html.encode("utf-8"))
+        return None
+
+    def wait_for_verified_response(self, url, predicate, candidates, first, timeout, *,
+                                   spoj_status=False, include_user_tabs=False):
         from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
         deadline = monotonic() + timeout / 1000
@@ -172,13 +226,19 @@ class BrowserSession:
                     result = navigation_response(response)
                     if not result.cloudflare_challenge():
                         return result
+            if spoj_status:
+                result = self.read_spoj_status(url, deadline=deadline, include_user_tabs=include_user_tabs)
+                if result is not None:
+                    return result
             remaining = (deadline - monotonic()) * 1000
             if remaining <= 0:
                 return None
             try:
-                self.page.wait_for_event("response", predicate=predicate, timeout=remaining)
+                self.page.wait_for_event("response", predicate=predicate,
+                                         timeout=min(250, remaining) if spoj_status else remaining)
             except PlaywrightTimeout:
-                return None
+                if not spoj_status:
+                    return None
 
 
 def launch_profile(profile, headless, *, channel=""):
@@ -211,6 +271,10 @@ class AttachedContext:
 
     def new_page(self):
         return self.context.new_page()
+
+    @property
+    def pages(self):
+        return self.context.pages
 
     def detach(self):
         self.playwright.stop()
