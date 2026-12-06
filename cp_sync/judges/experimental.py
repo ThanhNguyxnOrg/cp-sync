@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,7 +26,7 @@ class ExperimentalWebAdapter(PublicArchiveAdapter):
             self.warn_once("history", f"{error}; skipping this judge without writing partial history")
             return []
 
-    def original_time(self, cell, formats=()):
+    def original_time(self, cell, formats=(), *, display_zone=None, reference=None):
         if cell is None:
             self.warn_once("timestamp", "submission has no original timestamp column; skipping it")
             return None
@@ -39,6 +39,14 @@ class ExperimentalWebAdapter(PublicArchiveAdapter):
                 return timestamp(value)
             if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
                 continue
+            if reference is not None and re.fullmatch(r"[0-9]{2}:[0-9]{2}:[0-9]{2}", value):
+                try:
+                    when = datetime.combine(reference.date(), time.fromisoformat(value), reference.tzinfo)
+                except ValueError:
+                    continue
+                if when > reference:
+                    when -= timedelta(days=1)
+                return timestamp(when)
             try:
                 when = datetime.fromisoformat(value)
             except ValueError:
@@ -51,7 +59,7 @@ class ExperimentalWebAdapter(PublicArchiveAdapter):
                 else:
                     continue
             try:
-                return timestamp(when, default_timezone=when.tzinfo or ZoneInfo(self.config.timezone))
+                return timestamp(when, default_timezone=when.tzinfo or display_zone or ZoneInfo(self.config.timezone))
             except ZoneInfoNotFoundError:
                 raise Unavailable("timezone must be an IANA timezone name") from None
         self.warn_once("timestamp", "submission has no recognizable original timestamp; skipping it")
