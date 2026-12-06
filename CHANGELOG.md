@@ -204,3 +204,13 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - fall back to Kattis password when cookie expires ([aa64ed2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/aa64ed2edb323bd545dbef07cb66efb0963b602b))
 
+## [1.9.0] - 2026-12-06
+
+### Features
+
+- add opt-in DMOJ browser mode ([722095a](https://github.com/ThanhNguyxnOrg/cp-sync/commit/722095a7dc25ce4d9b36d2dbf876d77dd5f5a41a))
+
+### Bug Fixes and Performance
+
+- recover SPOJ and VNOJ submission history ([c18a143](https://github.com/ThanhNguyxnOrg/cp-sync/commit/c18a143f2b4498370571abf83021f2308f966bc1))
+
