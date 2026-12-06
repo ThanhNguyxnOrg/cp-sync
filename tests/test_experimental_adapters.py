@@ -579,6 +579,17 @@ class ExperimentalAdaptersTest(unittest.TestCase):
         self.assertNotIn("fixture_secret", snapshot)
         self.assertNotIn("Fixture private text", snapshot)
 
+    def test_spoj_browser_challenge_skips_without_attempting_to_parse_or_retry(self):
+        url = "https://www.spoj.com/status/alice/"
+        config = JudgeConfig("spoj", handle="alice", browser_cdp_url="http://127.0.0.1:9222")
+        http = WebFixtureHTTP((url, HTTPError("www.spoj.com", 403, "Cloudflare challenge")))
+        adapter = ADAPTERS["spoj"](config, http)
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(adapter.list_submissions(), [])
+        self.assertIn("before parsing the status table", output.getvalue())
+        self.assertIn("Cloudflare challenge", output.getvalue())
+        self.assertFalse(http.responses)
+
     def test_codechef_cookie_scoped_status_pages_and_plaintext(self):
         base = "https://www.codechef.com"
         path = base + "/status/TEST,alice"

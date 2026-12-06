@@ -59,7 +59,8 @@ class Adapter:
             if isinstance(node, Comment) or node.parent.name != "th" or node.strip().casefold() not in headers:
                 node.extract()
         classes = {"problems", "submission-row", "name", "sub-info", "state", "status", "language", "time",
-                   "bottom-pagination-bar", "statusres", "slang", *(f"kol{i}" for i in range(1, 8))}
+                   "bottom-pagination-bar", "content-description", "problem-content", "statusres", "slang",
+                   *(f"kol{i}" for i in range(1, 8))}
         for node in snapshot.find_all(True):
             if node.name not in {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "div", "span",
                                   "input", "a", "strong", "b", "br", "time"}:
@@ -68,8 +69,8 @@ class Adapter:
             attrs = {}
             if kept := [value for value in node.get("class", []) if value in classes]:
                 attrs["class"] = kept
-            if node.get("id") == "submissions-table":
-                attrs["id"] = "submissions-table"
+            if node.get("id") in {"submissions-table", "content-left", "problem-content"}:
+                attrs["id"] = node["id"]
             if node.name == "a" and node.has_attr("href"):
                 attrs["href"] = "#redacted"
             if node.name == "input" and node.get("type") == "checkbox":

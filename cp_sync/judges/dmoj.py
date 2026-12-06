@@ -167,7 +167,24 @@ class DMOJFamily(Adapter):
         return response.text if response.headers.get("Content-Type", "").startswith("text/plain") else None
 
     def statement(self, submission):
-        return self.read_statement(submission.problem_url, ".problem-content", headers=self.headers)
+        return self.read_statement(
+            submission.problem_url,
+            "#content-left > .content-description, #problem-content, .problem-content",
+            headers=self.headers,
+        )
+
+    def statement_from_page(self, page, url, selector, **kwargs):
+        node = page.select_one(selector)
+        if node is not None:
+            for extra in node.select("#raw_problem, #pdfContainer, .license, .clarify"):
+                extra.decompose()
+            if divider := node.select_one(":scope > hr:last-child"):
+                divider.decompose()
+        statement = super().statement_from_page(page, url, selector, **kwargs)
+        if statement is None:
+            self.warn_once(("statement-layout", url), "VNOJ problem statement was missing or empty")
+            self.save_parse_debug(page)
+        return statement
 
 
 class DMOJ(DMOJFamily):
