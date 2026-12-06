@@ -53,23 +53,29 @@ class SPOJ(ExperimentalWebAdapter):
                 raise Unavailable("SPOJ pagination repeated a page")
             seen.add(url)
             page = self.page(url, headers=self.headers)
-            table = page.select_one("table.problems, table:has(td.kol1)")
+            table = page.select_one("table:has(td.kol1)") or page.select_one("table.problems")
             if not table:
-                raise Unavailable("SPOJ status table not found; check the account and session")
-            for row in table.select("tr:has(td.kol1)"):
+                raise Unavailable("SPOJ status table not found; check the SPOJ username and signed-in status page")
+            rows = table.select("tr:has(td.kol1)")
+            parsed = 0
+            for row in rows:
                 sid = row.select_one("td.kol1").get_text(strip=True)
-                date = row.select_one("td.kol2")
                 problem = row.select_one("a[href^='/problems/']")
-                result = row.select_one("td.kol4, td.statusres")
-                lang = row.select_one("td.kol7, td.slang")
                 if not re.fullmatch(r"[0-9]+", sid) or not problem:
                     continue
                 problem_url = self.local_url(url, problem["href"])
                 path_match = re.fullmatch(r"/problems/([A-Za-z0-9_]+)/?", urlsplit(problem_url or "").path)
                 if not path_match:
                     continue
+                parsed += 1
+                date = row.select_one("td.kol2")
+                result = row.select_one("td.kol4, td.statusres")
+                lang = row.select_one("td.kol7, td.slang")
                 if not (date and result and lang):
                     raise Unavailable("SPOJ status columns changed")
+                for link in result.select("a"):
+                    if link.get_text(" ", strip=True).casefold() in {"edit", "ideone it"}:
+                        link.decompose()
                 verdict = normalize_verdict(result.get_text(" ", strip=True))
                 if not self.config.allows_verdict(verdict):
                     continue
@@ -84,6 +90,13 @@ class SPOJ(ExperimentalWebAdapter):
                         problem_url, runtime=number(runtime.get_text(strip=True)) if runtime else None,
                         verdict=verdict,
                     )
+            if not parsed:
+                data_rows = table.select("tr:has(td):not(:has(th))")
+                headings = {heading.get_text(" ", strip=True).casefold() for heading in table.select("th")}
+                empty = not data_rows or all(row.select_one("td[colspan]:only-child") for row in data_rows)
+                if rows or not empty or not ("problem" in headings and {"result", "status"} & headings):
+                    raise Unavailable(f"SPOJ status table found but no submissions parsed ({len(data_rows)} data rows); "
+                                      "check the SPOJ username and signed-in status page")
             url = self.next_page(page, url, path)
 
     def public_source(self, submission):
