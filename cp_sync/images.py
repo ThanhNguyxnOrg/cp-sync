@@ -23,6 +23,13 @@ RASTER_TYPES = {
     "image/webp": ("webp", lambda data: data.startswith(b"RIFF") and data[8:12] == b"WEBP"),
     "image/avif": ("avif", lambda data: data[4:12] == b"ftypavif"),
 }
+IMAGE_MIMES = RASTER_TYPES.keys() | {"application/octet-stream", "image/svg+xml"}
+SVG_11_DOCTYPE = re.compile(
+    rb"""\A((?:\xef\xbb\xbf)?(?:<\?xml[ \t\r\n][^?]*\?>)?[ \t\r\n]*)"""
+    rb"""<!DOCTYPE[ \t\r\n]+svg[ \t\r\n]+PUBLIC[ \t\r\n]+"""
+    rb"""(['"])-//W3C//DTD SVG 1\.1//EN\2[ \t\r\n]+"""
+    rb"""(['"])http://www\.w3\.org/Graphics/SVG/1\.1/DTD/svg11\.dtd\3[ \t\r\n]*>""",
+)
 
 
 class SVGTreeBuilder(ElementTree.TreeBuilder):
@@ -52,28 +59,37 @@ def svg_href_allowed(value):
     return RASTER_TYPES[mime][1](data)
 
 
-def safe_svg(data):
+def validated_svg(data):
+    data = SVG_11_DOCTYPE.sub(rb"\1", data, count=1)
     try:
         root = ElementTree.fromstring(data, parser=ElementTree.XMLParser(target=SVGTreeBuilder()))
     except (ElementTree.ParseError, ValueError, LookupError):
-        return False
+        return None
     if root.tag not in ("svg", "{http://www.w3.org/2000/svg}svg"):
-        return False
+        return None
     for node in root.iter():
         if node.tag.rsplit("}", 1)[-1].lower() in ("script", "foreignobject"):
-            return False
+            return None
         for key, value in node.attrib.items():
             name = key.rsplit("}", 1)[-1].lower()
             if name.startswith("on") or key == "{http://www.w3.org/XML/1998/namespace}base":
-                return False
+                return None
             if name == "href" and not svg_href_allowed(value):
-                return False
+                return None
             if name == "attributename" and value.strip().rsplit(":", 1)[-1].lower() == "href":
-                return False
-    return True
+                return None
+    return data
 
 
-IMAGE_TYPES = RASTER_TYPES | {"image/svg+xml": ("svg", safe_svg)}
+def image_content(mime, data):
+    if mime == "image/svg+xml":
+        if svg := validated_svg(data):
+            return "svg", svg
+    else:
+        for extension, valid in RASTER_TYPES.values():
+            if valid(data):
+                return extension, data
+    return None
 
 
 IMAGE_LINK = re.compile(
@@ -176,7 +192,7 @@ class StatementImages:
                 if response.status in (403, 429):
                     self.blocked.add(host)
                 mime = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
-                if response.status != 200 or mime not in IMAGE_TYPES:
+                if response.status != 200 or mime not in IMAGE_MIMES:
                     return None
                 size = response.getheader("Content-Length")
                 if size is not None and not 0 < int(size) <= MAX_IMAGE_BYTES:
@@ -185,9 +201,9 @@ class StatementImages:
                 while len(data) <= MAX_IMAGE_BYTES and time.monotonic() < deadline:
                     chunk = response.read1(min(65536, MAX_IMAGE_BYTES + 1 - len(data)))
                     if not chunk:
-                        extension, valid = IMAGE_TYPES[mime]
-                        return (extension, bytes(data)) if valid(data) and (
-                            size is None or len(data) == int(size)) else None
+                        if size is None or len(data) == int(size):
+                            return image_content(mime, bytes(data))
+                        return None
                     data.extend(chunk)
                 return None
         return None

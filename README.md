@@ -198,7 +198,7 @@ Set the top-level `migrate_layout: true` and check out full Git history. This ru
 
 New problem READMEs save supported remote images under the problem's `images/` directory. In migration mode, existing problem READMEs are also processed after statement replacement and backfill. Set `statement_image_limit: unlimited` to attempt the whole eligible image backlog in one run. The default is 100 image HTTP requests per run; use 0 to disable requests. The optional Action input `statement-image-limit` overrides the YAML setting.
 
-Downloads are paced, back off from blocked hosts, and only store supported raster images and validated SVG files up to 5 MiB. SVG must parse as XML with an SVG root, no scripts, event attributes, or foreign objects, and only fragment or embedded raster references in `href` attributes. Unavailable or unsupported images retain their remote links, and migration can retry them on a later run.
+Downloads are paced, back off from blocked hosts, and only store supported raster images and validated SVG files up to 5 MiB. Raster signatures determine the saved extension even if a server advertises a different supported raster type or `application/octet-stream`. SVG must be served as SVG and parse as XML with an SVG root, no scripts, event attributes, or foreign objects, and only fragment or embedded raster references in `href` attributes. The standard external SVG 1.1 declaration is removed before validation; other document type declarations are rejected. Unavailable or unsupported images retain their remote links, and migration can retry them on a later run.
 
 ### Layout and templates
 
