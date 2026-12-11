@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
@@ -811,6 +811,44 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(list(readme.parent.glob("images/*.png")), [asset])
         self.assertEqual(self.git.run("status", "--porcelain"), "")
 
+    def test_unlimited_migration_localizes_remaining_images_in_one_run(self):
+        readmes = [f"platforms/atcoder/{name}/README.md" for name in ("a", "b", "c")]
+        urls = [f"https://assets.example.test/{name}.svg" for name in ("a", "b", "c")]
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h10v10z"/></svg>'
+        for path, url in zip(readmes, urls):
+            readme = self.work / path
+            readme.parent.mkdir(parents=True)
+            readme.write_text(f"![diagram]({url})\n")
+        self.git.run("add", "--", *readmes)
+        self.git.run("commit", "-m", "Archive problem statements")
+        config = Config([JudgeConfig("leetcode", handle="alice")], statement_image_limit=0)
+        adapters = {"leetcode": lambda _: FixtureAdapter([])}
+
+        def image_response(url, timeout):
+            return nullcontext(SimpleNamespace(
+                status=200, read1=io.BytesIO(svg).read1,
+                getheader=lambda name, default=None: {"Content-Type": "image/svg+xml"}.get(name, default),
+            ))
+
+        with patch("cp_sync.images.open_image", side_effect=image_response) as fetch, patch(
+            "cp_sync.images.time.sleep",
+        ):
+            migrate_archive(self.git, config, adapters=adapters)
+            fetch.assert_not_called()
+            migrate_archive(self.git, replace(config, statement_image_limit=1), adapters=adapters)
+            self.assertEqual(fetch.call_count, 1)
+            state = self.work / config.state_file
+            self.assertEqual(json.loads(state.read_text())["statement_image_cursor"], readmes[0])
+            migrate_archive(self.git, replace(config, statement_image_limit="unlimited"), adapters=adapters)
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], urls)
+        self.assertNotIn("statement_image_cursor", json.loads(state.read_text()))
+        for path in readmes:
+            readme = self.work / path
+            asset, = readme.parent.glob("images/*.svg")
+            self.assertEqual(readme.read_text(), f"![diagram](images/{asset.name})\n")
+            self.assertEqual(asset.read_bytes(), svg)
+            self.assertIn(asset.relative_to(self.work).as_posix(), self.git.run("ls-files"))
+
     def test_cli_restores_and_pushes_deleted_state_without_solution_commits(self):
         settings = Config([JudgeConfig("aizu", handle="alice", mode="all-accepted", write_statement=False)])
         feeds = {"aizu": [record("aizu", 1, 1700000000), record("aizu", 2, 1700000001)]}
@@ -1033,6 +1071,25 @@ class EngineTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_statement_image_limit_accepts_yaml_and_action_override(self):
+        config = "judges:\n  aizu: {handle: alice}\n"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.yml"
+            path.write_text(config)
+            self.assertEqual(load(path).statement_image_limit, 100)
+            path.write_text(config + "statement_image_limit: unlimited\n")
+            self.assertEqual(load(path).statement_image_limit, "unlimited")
+            for override, expected in (("", "unlimited"), ("0", 0), ("10", 10), ("unlimited", "unlimited")):
+                with self.subTest(override=override), patch.dict(
+                    os.environ, {"CP_SYNC_INPUT_STATEMENT_IMAGE_LIMIT": override},
+                ):
+                    self.assertEqual(load(path, action_inputs=True).statement_image_limit, expected)
+            for invalid in ("-1", "true", "none", "1.5", "'10'"):
+                with self.subTest(invalid=invalid):
+                    path.write_text(config + f"statement_image_limit: {invalid}\n")
+                    with self.assertRaisesRegex(SyncError, "statement_image_limit"):
+                        load(path)
+
     def test_cli_rejects_invalid_config_without_using_git_or_network(self):
         cases = [
             ("unknown: {handle: alice}", "unknown"),

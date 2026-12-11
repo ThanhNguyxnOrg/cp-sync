@@ -97,6 +97,7 @@ The [all-judges template](examples/sync-all-judges.yml) also maps these options 
 | `CP_SYNC_PATH_TEMPLATE` | `path-template` | The layouts below; e.g. `archive/{judge}/{problem_id}/{file}`. |
 | `CP_SYNC_VERDICTS` | `verdicts` | `accepted`; use `all` for all available completed attempts or e.g. `accepted,wrong_answer`. |
 | `CP_SYNC_STATEMENTS` | `statements` | `true`; use `false` to skip problem READMEs. |
+| — | `statement-image-limit` | Defaults to `100` if not set in YAML. Use `0` to disable image requests or `unlimited` to remove the per-run request cap. |
 | `CP_SYNC_SOLUTION_HEADER` | `solution-header` | `false`; use `true` to add problem/submission links, verdict, language, runtime/memory and original date as comments in supported languages. |
 | — | `dry-run` | `false`; use `true` to preview without writing commits. |
 | — | `push` | `true`; use `false` to keep commits in the local checkout. |
@@ -195,7 +196,9 @@ Set the top-level `migrate_layout: true` and check out full Git history. This ru
 
 `migration_statement_limit` (default 25 per judge) and `migration_match_limit` (default 600 source lookups per judge for LeetCode and Timus) bound each run; use 0 to disable that work. A write run checkpoints its progress so subsequent runs can resume. Missing statements are retried. To refresh generated HackerRank HTML from a specific earlier import, set `migration_refresh_from` to the full SHA just before that import: only HackerRank READMEs added after that commit that still contain the legacy challenge HTML wrapper are eligible for replacement. Migration also repairs affected example blocks in generated Codeforces READMEs when they match the original statement. Both repairs share the per-judge limit and take priority over missing READMEs. Disable migration to resume normal sync.
 
-New problem READMEs save supported remote images under the problem's `images/` directory. In migration mode, existing problem READMEs are also processed after statement replacement and backfill. `statement_image_limit` bounds image HTTP requests per run (default 100, use 0 to disable); downloads are paced and only supported raster images up to 5 MiB are stored. Unavailable or unsupported images retain their remote links, and migration can retry them on a later run.
+New problem READMEs save supported remote images under the problem's `images/` directory. In migration mode, existing problem READMEs are also processed after statement replacement and backfill. Set `statement_image_limit: unlimited` to attempt the whole eligible image backlog in one run. The default is 100 image HTTP requests per run; use 0 to disable requests. The optional Action input `statement-image-limit` overrides the YAML setting.
+
+Downloads are paced, back off from blocked hosts, and only store supported raster images and validated SVG files up to 5 MiB. SVG must parse as XML with an SVG root, no scripts, event attributes, or foreign objects, and only fragment or embedded raster references in `href` attributes. Unavailable or unsupported images retain their remote links, and migration can retry them on a later run.
 
 ### Layout and templates
 

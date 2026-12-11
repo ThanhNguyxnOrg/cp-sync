@@ -2,6 +2,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -106,7 +107,7 @@ class Config:
     migration_statement_limit: int = 25
     migration_match_limit: int = 600
     migration_refresh_from: str = ""
-    statement_image_limit: int = 100
+    statement_image_limit: int | Literal["unlimited"] = 100
 
 
 def action_env(name):
@@ -161,15 +162,20 @@ def load(path: Path | None, *, action_inputs=False):
         raw = {}
     keys(raw, set(Config.__dataclass_fields__) | {"defaults"}, "config")
     if action_inputs:
+        if limit := os.environ.get(action_env("statement-image-limit"), "").strip():
+            try:
+                raw["statement_image_limit"] = int(limit) if re.fullmatch(r"[0-9]+", limit) else limit
+            except ValueError:
+                raise SyncError("statement_image_limit must be a nonnegative integer or unlimited") from None
         actor = os.environ.get("GITHUB_ACTOR", "").strip()
         actor_id = os.environ.get("GITHUB_ACTOR_ID", "").strip()
         if actor:
             raw.setdefault("author_name", actor)
             address = f"{actor_id}+{actor}" if actor_id else actor
             raw.setdefault("author_email", f"{address}@users.noreply.github.com")
-        for field in ("name", "email"):
-            if override := os.environ.get(action_env(f"commit-author-{field}"), "").strip():
-                raw[f"author_{field}"] = override
+        for author_field in ("name", "email"):
+            if override := os.environ.get(action_env(f"commit-author-{author_field}"), "").strip():
+                raw[f"author_{author_field}"] = override
     defaults = raw.pop("defaults", {})
     keys(
         defaults,
@@ -261,9 +267,12 @@ def load(path: Path | None, *, action_inputs=False):
     for key in ("dry_run", "fail_on_judge_error", "migrate_layout"):
         if type(getattr(config, key)) is not bool:
             raise SyncError(f"{key} must be a boolean")
-    for key in ("migration_statement_limit", "migration_match_limit", "statement_image_limit"):
+    for key in ("migration_statement_limit", "migration_match_limit"):
         if type(getattr(config, key)) is not int or getattr(config, key) < 0:
             raise SyncError(f"{key} must be a nonnegative integer")
+    limit = config.statement_image_limit
+    if limit != "unlimited" and (type(limit) is not int or limit < 0):
+        raise SyncError("statement_image_limit must be a nonnegative integer or unlimited")
     if not isinstance(config.migration_refresh_from, str) or (
             config.migration_refresh_from and not re.fullmatch(r"[0-9a-f]{40}", config.migration_refresh_from)):
         raise SyncError("migration_refresh_from must be a full Git commit SHA")

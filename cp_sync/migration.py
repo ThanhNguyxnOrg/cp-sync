@@ -396,7 +396,7 @@ def backfill_statement_images(git, state, tracked, refresh, changes, images):
         cursor = ""
     localized = 0
     for target in ordered_after(readmes, cursor):
-        if not images.remaining:
+        if images.remaining == 0:
             break
         path = git.path(target)
         if not path.is_file():
@@ -444,7 +444,7 @@ def migrate_archive(git, config, *, dry_run=False, adapters=None):
             warn_judge_failure(failures, judge, "migration history", error)
             continue
         changes.update(reconcile_judge(git, config, state, tracked, judge, adapter, items, refresh, dry_run, images))
-    if not dry_run and images.remaining:
+    if not dry_run and images.remaining != 0:
         backfill_statement_images(git, state, tracked, refresh, changes, images)
     previous_archives = json.loads(before)["archives"]
     remapped = sum(
