@@ -259,3 +259,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - support unlimited statement image backfill and safe SVGs ([6a11abd](https://github.com/ThanhNguyxnOrg/cp-sync/commit/6a11abd2f124c3f11f91b8d116684d1401f8b49a))
 
+## [1.10.1] - 2026-12-11
+
+### Bug Fixes and Performance
+
+- recover statement images with mislabeled MIME types and SVG doctype ([a204df2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/a204df293e43c58285bba1145a1f48a7f23dc492))
+
