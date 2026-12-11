@@ -22,6 +22,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Timus (`timus`) | `TIMUS_HANDLE`: your numeric author ID | `TIMUS_JUDGE_ID`: private full [Judge ID](#timus-experimental); `TIMUS_PASSWORD`: your Timus account password |
 | SPOJ (`spoj`) | `SPOJ_HANDLE`: your [SPOJ username](#spoj-experimental) | `SPOJ_COOKIE`: signed-in source request [Cookie header value](#spoj-experimental); alternatively, `SPOJ_PASSWORD`: your SPOJ account password |
 | CodeChef (`codechef`) | `CODECHEF_HANDLE`: your [CodeChef username](#codechef-experimental) | `CODECHEF_COOKIE`: [CodeChef Cookie header value](#codechef-experimental) |
+| Kilonova (`kilonova`) | `KILONOVA_HANDLE`: your [Kilonova username](#kilonova-experimental) | `KILONOVA_SESSION`: [signed-in `kn-sessionid` cookie value](#kilonova-experimental) |
 
 ## Credential keys for advanced YAML and CLI use
 
@@ -41,6 +42,7 @@ With the [minimal workflow](../examples/sync.yml), add the [action inputs](../RE
 | Timus | `judge_id` → `TIMUS_JUDGE_ID`, `password` → `TIMUS_PASSWORD` | Author status pages and authenticated source form. |
 | SPOJ | `cookie` → `SPOJ_COOKIE`; `password` → `SPOJ_PASSWORD` | User status pages and authenticated source downloads. The password form is used only when no Cookie header is supplied. |
 | CodeChef | `cookie` → `CODECHEF_COOKIE` | Account-scoped problem status pages and plaintext source. |
+| Kilonova | `session` → `KILONOVA_SESSION` | Signed-in user lookup, paginated API history, and per-submission source. |
 
 ### Collecting and refreshing browser credentials
 
@@ -159,6 +161,20 @@ The adapter also checks attempted problems in practice and learning paths linked
 For these four adapters, start with dry-run and confirm the timestamp timezone and expected paths. History access errors and unexpected login responses skip that judge without committing partial history. A challenge or persistent rate limit on source defers remaining source requests; denied or unavailable source is never marked archived. Problem statements are best effort: access controls or markup changes on these sites can prevent copying them.
 
 The `verdicts` filter applies only to completed submissions exposed by the judge's history and source routes. In particular, CodeChef covers only results exposed by its profile or Recent Activity, CSES only results linked by its task pages, and public judges may hide the source of failed attempts.
+
+### Kilonova (experimental)
+
+1. Sign in at [kilonova.ro](https://kilonova.ro/) and set `KILONOVA_HANDLE` to the username in your `/profile/<username>` URL.
+2. Follow the [named-cookie steps](#collecting-and-refreshing-browser-credentials) for `https://kilonova.ro` and save only the value of `kn-sessionid` as `KILONOVA_SESSION`, not a full Cookie header. Replace it if the session expires.
+3. Dry-run first and look for a known submission. cp-sync verifies the signed-in account before listing submissions and does not archive inaccessible source.
+
+The [Kilonova server](https://github.com/KiloProjects/Kilonova) exposes completed submissions through its API. cp-sync treats a classic score of 100 or an explicit ICPC Accepted verdict as accepted. For classic failures the history provides a score, not a specific verdict: cp-sync reports positive scores below 100 as `partial` and zero as `failed`, except for compilation errors. The original timestamp comes from the submission's `created_at` field. Source comes from the API's single-source field (first file if a run contains multiple files). When the judge renders an HTML statement, cp-sync converts it to Markdown; PDF-only statements are not converted.
+
+### NeetCode
+
+NeetCode has its own on-site judge and submission history. To back up code submitted on NeetCode itself, sign in and go to [Profile → GitHub Accounts](https://neetcode.io/profile/github). NeetCode can sync selected submissions and auto-commit accepted code to a connected repo. That is a separate integration, not a cp-sync adapter, and doesn't promise cp-sync's archive layout or original Git timestamps. If you followed the NeetCode roadmap but submitted on LeetCode, use [cp-sync's LeetCode adapter](#leetcode).
+
+NeetCode's web client uses internal authenticated calls for daily activity and per-problem submission history. We did not verify a supported account-wide history and source export for unattended imports, so cp-sync does not expose NeetCode credentials or a judge input.
 
 ## Optional self-hosted runner for SPOJ and VNOJ
 
@@ -329,6 +345,12 @@ These are research findings, not claims that a service has no API or that it is 
 | [beecrowd](https://www.beecrowd.com.br/) | Deferred. The profile probe was challenged with HTTP 403; no supported source flow was verified. |
 | [Toph](https://toph.co/submissions) | Deferred. A public submissions page loaded, but account history pagination and source access were not verified. |
 | [HackerEarth](https://www.hackerearth.com/) | Deferred. A public profile loaded, but no reliable history/source pair was established. |
+| [omegaUp](https://omegaup.com/) | Deferred. The global run listing requires a system administrator. The ordinary recent-submissions feed only covers the last 24 hours and excludes private activity. |
+| [CodeAbbey](https://www.codeabbey.com/) | Deferred. Its public site lists solved tasks with dates, but a new submission in the same language can overwrite source without updating the stored date. The resulting record does not reliably represent the original accepted submission. |
+| [Codewars](https://www.codewars.com/) | Deferred. The public API returns completed kata, languages, and a completion date, not separately dated, downloadable submissions. |
+| [QOJ](https://qoj.ac/) and [OJ.uz](https://oj.uz/) | Deferred. The submission-list probes returned HTTP 403 with a Cloudflare challenge. |
+| [Luogu](https://www.luogu.com.cn/) | Deferred. The submission-list probe returned HTTP 403; a reliable history and source flow was not established. |
+| [HDU](https://acm.hdu.edu.cn/) | Deferred. Public status and statement pages responded, but source prompted for login and retrieval for the signed-in submitter was not verified. |
 
 ## Verification boundary
 
@@ -337,3 +359,5 @@ Public checks confirmed Codeforces `user.status` and normal/gym contest lists, A
 The [live archive workflow](../.github/workflows/e2e.yml) checks GitHub-hosted access to selected public Aizu, Library Checker, and yukicoder submissions. It writes and pushes to runner-local Git repositories without publishing the test archives. It also checks Codeforces public metadata in preview mode and separately exercises the published `@v1` with public Aizu data. These checks do not cover private source or access from every region.
 
 Timus public status pagination and the source authentication form were checked live. Public SPOJ probes received a Cloudflare challenge, and the public Kattis probe did not expose an authenticated submission table. For CodeChef, the public profile, Recent Activity, problem JSON, and a public plaintext submission responded from the development environment; a status-page request returned HTTP 403. These are observations from development, not global availability claims. Authenticated access was tested with fixtures, not with real credentials or on a hosted runner.
+
+Kilonova's public history pagination, submission details, and rendered problem statements responded from the development environment. Signed-in history and source were tested with fixtures and checked against the server implementation, not with a live account or on a hosted runner.

@@ -6,6 +6,7 @@ from .cses import CSES
 from .dmoj import DMOJ, DMOJFamily
 from .hackerrank import HackerRank
 from .kattis import Kattis
+from .kilonova import Kilonova
 from .leetcode import LeetCode
 from .library_checker import LibraryChecker
 from .spoj import SPOJ
@@ -21,6 +22,7 @@ ADAPTERS = {
     "dmoj": DMOJ,
     "hackerrank": HackerRank,
     "kattis": Kattis,
+    "kilonova": Kilonova,
     "leetcode": LeetCode,
     "library-checker": LibraryChecker,
     "spoj": SPOJ,

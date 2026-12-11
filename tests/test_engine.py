@@ -314,6 +314,7 @@ class EngineTests(unittest.TestCase):
             "timus": ("Timus", "1000", "1000", {}),
             "spoj": ("SPOJ", "TEST", "TEST", {}),
             "codechef": ("CodeChef", "FLOW001", "FLOW001", {}),
+            "kilonova": ("Kilonova", "91", "91", {}),
         }
         self.assertEqual(set(cases), set(JUDGES))
         for judge, (label, problem_id, code, fields) in cases.items():

@@ -93,6 +93,10 @@ inputs:
     description: CodeChef username. Leave unset to use YAML settings or skip the judge.
   codechef-cookie:
     description: CodeChef Cookie header value.
+  kilonova-handle:
+    description: Kilonova username. Leave unset to use YAML settings or skip the judge.
+  kilonova-session:
+    description: Kilonova kn-sessionid cookie value.
 runs:
   using: composite
   steps:
@@ -146,6 +150,8 @@ runs:
         CP_SYNC_INPUT_SPOJ_PASSWORD: ${{ inputs.spoj-password }}
         CP_SYNC_INPUT_CODECHEF_HANDLE: ${{ inputs.codechef-handle }}
         CP_SYNC_INPUT_CODECHEF_COOKIE: ${{ inputs.codechef-cookie }}
+        CP_SYNC_INPUT_KILONOVA_HANDLE: ${{ inputs.kilonova-handle }}
+        CP_SYNC_INPUT_KILONOVA_SESSION: ${{ inputs.kilonova-session }}
       run: |
         set -euo pipefail
         workspace="$(cd -- "$GITHUB_WORKSPACE" && pwd -P)"

@@ -6,14 +6,14 @@ JUDGE_LABELS = {
     "leetcode": "LeetCode", "codeforces": "Codeforces", "atcoder": "AtCoder", "hackerrank": "HackerRank",
     "dmoj": "DMOJ", "vnoj": "VNOJ", "cses": "CSES", "aizu": "Aizu",
     "library-checker": "Library Checker", "yukicoder": "yukicoder", "kattis": "Kattis",
-    "timus": "Timus", "spoj": "SPOJ", "codechef": "CodeChef",
+    "timus": "Timus", "spoj": "SPOJ", "codechef": "CodeChef", "kilonova": "Kilonova",
 }
 METRIC_UNITS = {
     "kattis": ("s", ""),
     "leetcode": ("ms", "MB"), "codeforces": ("ms", "bytes"), "atcoder": ("ms", ""),
     "aizu": ("ms", "KB"), "library-checker": ("s", "bytes"),
     "dmoj": ("ms", "MB"), "vnoj": ("ms", "MB"), "spoj": ("s", ""), "timus": ("ms", "KB"),
-    "codechef": ("ms", "MB"),
+    "codechef": ("ms", "MB"), "kilonova": ("s", "KB"),
 }
 
 COMMENT_PREFIXES = {
