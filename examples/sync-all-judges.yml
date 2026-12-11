@@ -65,3 +65,5 @@ jobs:
           spoj-password: ${{ secrets.SPOJ_PASSWORD }}
           codechef-handle: ${{ vars.CODECHEF_HANDLE }}
           codechef-cookie: ${{ secrets.CODECHEF_COOKIE }}
+          kilonova-handle: ${{ vars.KILONOVA_HANDLE }}
+          kilonova-session: ${{ secrets.KILONOVA_SESSION }}

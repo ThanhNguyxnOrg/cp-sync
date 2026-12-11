@@ -11,7 +11,7 @@ from .model import SyncError, normalize_verdict, timestamp
 
 JUDGES = (
     "leetcode", "codeforces", "atcoder", "hackerrank", "dmoj", "vnoj", "cses",
-    "aizu", "library-checker", "yukicoder", "kattis", "timus", "spoj", "codechef",
+    "aizu", "library-checker", "yukicoder", "kattis", "timus", "spoj", "codechef", "kilonova",
 )
 MODES = ("best", "best-per-language", "latest", "all-accepted", "latest-per-language")
 DEFAULT_MESSAGE = "{summary}"
@@ -26,6 +26,7 @@ ACTION_CREDENTIALS = {
     "timus": {"judge_id": "judge-id", "password": "password"},
     "spoj": {"cookie": "cookie", "password": "password"},
     "codechef": {"cookie": "cookie"},
+    "kilonova": {"session": "session"},
 }
 JUDGE_TIMEZONES = {"timus": "Asia/Yekaterinburg", "codechef": "Asia/Kolkata"}
 BROWSER_CHANNELS = ("chrome", "chrome-beta", "msedge", "msedge-beta")

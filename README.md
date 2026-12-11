@@ -125,6 +125,9 @@ For each judge, pass the listed action input under `with:` using the correspondi
 | [Timus](docs/judges.md#timus-experimental) | `timus-handle` → `vars.TIMUS_HANDLE` (numeric author ID) | `timus-judge-id` → `secrets.TIMUS_JUDGE_ID` (full Judge ID)<br>`timus-password` → `secrets.TIMUS_PASSWORD` |
 | SPOJ ([self-hosted runner recommended](docs/judges.md#optional-self-hosted-runner-for-spoj-and-vnoj)) | `spoj-handle` → `vars.SPOJ_HANDLE` | `spoj-cookie` → `secrets.SPOJ_COOKIE` (preferred), or `spoj-password` → `secrets.SPOJ_PASSWORD` |
 | CodeChef | `codechef-handle` → `vars.CODECHEF_HANDLE` | `codechef-cookie` → `secrets.CODECHEF_COOKIE` |
+| [Kilonova](docs/judges.md#kilonova-experimental) | `kilonova-handle` → `vars.KILONOVA_HANDLE` | `kilonova-session` → `secrets.KILONOVA_SESSION` |
+
+For problems submitted on NeetCode, see [NeetCode's own GitHub sync](docs/judges.md#neetcode). Problems submitted on LeetCode still sync through the LeetCode adapter.
 
 SPOJ and VNOJ can return a Cloudflare challenge on GitHub-hosted runners. If submission history is blocked, cp-sync skips the judge for that run. In the [local one-time importer](docs/judges.md#one-time-local-import), the visible browser tab stays open briefly for verification; complete any check yourself if prompted. Signing in or self-hosting does not guarantee access to SPOJ history or DMOJ source pages.
 
