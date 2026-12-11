@@ -265,3 +265,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - recover statement images with mislabeled MIME types and SVG doctype ([a204df2](https://github.com/ThanhNguyxnOrg/cp-sync/commit/a204df293e43c58285bba1145a1f48a7f23dc492))
 
+## [1.11.0] - 2026-12-11
+
+### Features
+
+- add Kilonova submission sync ([88f3a78](https://github.com/ThanhNguyxnOrg/cp-sync/commit/88f3a78d800f64e7732a89b5dae66091570763dd))
+
