@@ -253,3 +253,9 @@ See [GitHub Releases](https://github.com/ThanhNguyxnOrg/cp-sync/releases) for ea
 
 - Read SPOJ source downloads in browser mode ([1d6a45b](https://github.com/ThanhNguyxnOrg/cp-sync/commit/1d6a45b8d2a1e65bf3fda1e014f6b1ab29c68f08))
 
+## [1.10.0] - 2026-12-11
+
+### Features
+
+- support unlimited statement image backfill and safe SVGs ([6a11abd](https://github.com/ThanhNguyxnOrg/cp-sync/commit/6a11abd2f124c3f11f91b8d116684d1401f8b49a))
+
