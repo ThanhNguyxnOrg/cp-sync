@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import html
 import ipaddress
@@ -8,18 +10,72 @@ import time
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import PurePosixPath
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote_to_bytes, urljoin, urlsplit
+from xml.etree import ElementTree
 
 from .model import SyncError
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
-IMAGE_TYPES = {
+RASTER_TYPES = {
     "image/png": ("png", lambda data: data.startswith(b"\x89PNG\r\n\x1a\n")),
     "image/jpeg": ("jpg", lambda data: data.startswith(b"\xff\xd8\xff")),
     "image/gif": ("gif", lambda data: data.startswith((b"GIF87a", b"GIF89a"))),
     "image/webp": ("webp", lambda data: data.startswith(b"RIFF") and data[8:12] == b"WEBP"),
     "image/avif": ("avif", lambda data: data[4:12] == b"ftypavif"),
 }
+
+
+class SVGTreeBuilder(ElementTree.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        raise ValueError("SVG document type declarations are not allowed")
+
+    def pi(self, target, text):
+        raise ValueError("SVG processing instructions are not allowed")
+
+
+def svg_href_allowed(value):
+    value = value.strip()
+    if value.startswith("#"):
+        return True
+    header, sep, payload = value.partition(",")
+    if not sep or not header.lower().startswith("data:"):
+        return False
+    mime, *encoding = header[5:].lower().split(";")
+    if mime not in RASTER_TYPES or encoding not in ([], ["base64"]):
+        return False
+    data = unquote_to_bytes(payload)
+    if encoding:
+        try:
+            data = base64.b64decode(data, validate=True)
+        except binascii.Error:
+            return False
+    return RASTER_TYPES[mime][1](data)
+
+
+def safe_svg(data):
+    try:
+        root = ElementTree.fromstring(data, parser=ElementTree.XMLParser(target=SVGTreeBuilder()))
+    except (ElementTree.ParseError, ValueError, LookupError):
+        return False
+    if root.tag not in ("svg", "{http://www.w3.org/2000/svg}svg"):
+        return False
+    for node in root.iter():
+        if node.tag.rsplit("}", 1)[-1].lower() in ("script", "foreignobject"):
+            return False
+        for key, value in node.attrib.items():
+            name = key.rsplit("}", 1)[-1].lower()
+            if name.startswith("on") or key == "{http://www.w3.org/XML/1998/namespace}base":
+                return False
+            if name == "href" and not svg_href_allowed(value):
+                return False
+            if name == "attributename" and value.strip().rsplit(":", 1)[-1].lower() == "href":
+                return False
+    return True
+
+
+IMAGE_TYPES = RASTER_TYPES | {"image/svg+xml": ("svg", safe_svg)}
+
+
 IMAGE_LINK = re.compile(
     r"(?P<code>^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}(?P=fence)[`~]*[ \t]*$|\Z)"
     r"|(?P<ticks>`+)[^\n]*?(?P=ticks))"
@@ -95,7 +151,7 @@ def open_image(url, timeout):
 
 class StatementImages:
     def __init__(self, limit):
-        self.remaining = limit
+        self.remaining = None if limit == "unlimited" else limit
         self.last = 0.0
         self.blocked = set()
         self.downloads = {}
@@ -104,11 +160,12 @@ class StatementImages:
         deadline = time.monotonic() + 30
         for _ in range(4):
             host = urlsplit(url).hostname
-            if host in self.blocked or self.remaining <= 0:
+            if host in self.blocked or self.remaining == 0:
                 return None
             time.sleep(max(0, self.last + 2.1 - time.monotonic()))
             self.last = time.monotonic()
-            self.remaining -= 1
+            if self.remaining is not None:
+                self.remaining -= 1
             with open_image(url, 7) as response:
                 if response.status in (301, 302, 303, 307, 308):
                     location = response.getheader("Location")
@@ -141,7 +198,7 @@ class StatementImages:
         pos = 0
         for start, end, url in image_links(text, base):
             if url not in self.downloads:
-                if not self.remaining:
+                if self.remaining == 0:
                     continue
                 try:
                     self.downloads[url] = self.fetch(url)

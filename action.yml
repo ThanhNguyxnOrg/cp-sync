@@ -23,6 +23,8 @@ inputs:
     description: Optional verdict override. Use accepted, all, or a comma-separated list such as accepted,wrong_answer.
   statements:
     description: Write problem statements as README.md when available (true by default; false to disable).
+  statement-image-limit:
+    description: Optional per-run request limit for raster and validated SVG statement images (100 by default, 0 to disable, unlimited to scan without a request cap).
   solution-header:
     description: Add a metadata comment to supported solution languages (false by default).
   commit-author-name:
@@ -108,6 +110,7 @@ runs:
         CP_SYNC_INPUT_PATH_TEMPLATE: ${{ inputs.path-template }}
         CP_SYNC_INPUT_VERDICTS: ${{ inputs.verdicts }}
         CP_SYNC_INPUT_STATEMENTS: ${{ inputs.statements }}
+        CP_SYNC_INPUT_STATEMENT_IMAGE_LIMIT: ${{ inputs.statement-image-limit }}
         CP_SYNC_INPUT_SOLUTION_HEADER: ${{ inputs.solution-header }}
         CP_SYNC_INPUT_COMMIT_AUTHOR_NAME: ${{ inputs.commit-author-name }}
         CP_SYNC_INPUT_COMMIT_AUTHOR_EMAIL: ${{ inputs.commit-author-email }}
